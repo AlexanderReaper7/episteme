@@ -1,7 +1,7 @@
 # 0064. The app shows its own notifications, over UnifiedPush through ntfy
 
 - Date: 2026-10-18
-- Status: built 2026-10-18, not yet watched on the phone (see [verification.md](../verification.md))
+- Status: built 2026-10-18. Delivery and decryption watched on the phone the same day; a tap not yet (see [verification.md](../verification.md))
 - Amends: [0056](0056-the-phone-is-told-twice-a-day.md). The two events, their crons, and the rule that a notification never fails its work all stand. What changes is the transport and who draws the notification.
 - Rule: `notify.publish(kind, title, message, priority=, path=)` pushes to every row of `push_endpoints`, encrypted to that device's keys (RFC 8291). The Android app registers each device through `POST /api/push/endpoints` and draws the notification itself, on one channel per `kind`. No row is the off switch.
 
@@ -9,7 +9,7 @@
 
 Until now the digest and lunch went to two ntfy topics, and the ntfy app drew them. A tap opened the `click` URL in the browser. Since 0061 there is a native reader, so a tap on the lunch notification could open `/c/matsedel` at today inside the app, and a tap on the digest could open the feed. Neither happens while the ntfy app owns the notification.
 
-UnifiedPush lets an app receive pushes through a distributor that another app provides. The ntfy app on the phone is a distributor already. It gives the Episteme app an endpoint on the same ntfy server, for example `https://ntfy.java-tint.ts.net/upAbC123?up=1`. A POST to that endpoint is handed to Episteme's `PushService` instead of being drawn by ntfy.
+UnifiedPush lets an app receive pushes through a distributor that another app provides. The ntfy app on the phone is a distributor already. It gives the Episteme app an endpoint on the server set as its "Default server", for example `https://ntfy.java-tint.ts.net/upAbC123?up=1`. A POST to that endpoint is handed to Episteme's `PushService` instead of being drawn by ntfy.
 
 ## Decision
 
@@ -50,3 +50,4 @@ UnifiedPush lets an app receive pushes through a distributor that another app pr
 - strix's desktop, which subscribes to `episteme` and `episteme-lunch` (nixcfg `hosts/strix/default.nix`, `mine.ntfy.topics`), no longer receives either event.
 - The app asks for `POST_NOTIFICATIONS` on each launch until it is granted. Refused, pushes still arrive and are dropped with a log line.
 - A distributor other than ntfy works without any change on the server, as long as the worker can reach its endpoint.
+- **The ntfy app registers on its "Default server", which is `https://ntfy.sh` until it is set.** Found on 2026-10-18, when the first registration landed there. Such an endpoint still works, with no token and ciphertext only, but delivery then runs through ntfy.sh. Changing the default does not move an existing registration: ntfy reuses a connector's subscription, so the app has to be unregistered once (verification.md has how) and launched again.

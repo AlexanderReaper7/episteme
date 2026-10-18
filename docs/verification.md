@@ -46,13 +46,19 @@ Watch the next pipeline run rather than assuming these.
 
 - **The app's own notifications, over UnifiedPush** (0064, built 2026-10-18). Server tests cover the encryption against RFC 8291's section 5 example byte for byte, a decrypt as the phone would do it, the origin rewrite and the token going only to our ntfy, 404/410 deleting a row and 403/500/connect errors keeping it, the 4096-byte cut, and registration refusing an off-curve key. The app builds in debug and minified release.
 
-  Not yet seen, all of it:
+  Watched on the phone on 2026-10-18, over adb, with the release build installed with its `.dm`:
 
-  - The connector registering with the phone's ntfy app, and `POST /api/push/endpoints` arriving with a real endpoint and keys.
-  - The worker's POST accepted by ntfy under the `episteme` token once that account has `up*` write. Until the ACL exists, ntfy answers 403 and the row is kept.
-  - **The connector decrypting** what `notify.encrypt` wrote. The RFC example proves the derivation, not that the connector's Tink path agrees with it on a real message.
-  - A notification on each channel, the digest's LOW case arriving silent, and a tap: lunch landing on today's day in the WebView, the digest opening the feed.
-  - Whether the phone's ntfy user can read `up*` topics on a `deny-all` server. If it cannot, the distributor gets an endpoint it never receives on.
+  - The connector found the ntfy app as distributor, and `POST /api/push/endpoints` stored row 3, `https://ntfy.java-tint.ts.net/upth44UTCeXNuJ?up=1`, with an 87-character `p256dh` and a 22-character `auth`. The first registration went to `https://ntfy.sh` instead, because the ntfy app's "Default server" was unset (0064, Consequences). After the default was set, an `UNREGISTER` with that registration's connector token made ntfy drop the subscription and send `UNREGISTERED`. The app cleared `push.xml`, `onUnregistered` deleted the server's row, and the next launch registered on our server.
+  - The worker's POST accepted by ntfy under the `episteme` token with `up*` write. Before the grant it answered 403 and the row was kept.
+  - **The connector decrypted** what `notify.encrypt` wrote: `send_digest` (job 37063) logged `Pushed digest: Episteme: run paused`, and `dumpsys notification --noredact` holds a record for `net.episteme.app` on channel `digest`, id 1, titled `Episteme: run paused`, text `No detail recorded.` A message that failed to decrypt would have been dropped with a log line instead.
+  - The phone's ntfy account (`Admin`) reads `up*` on the `deny-all` server; the push arrived on it.
+  - `matsedel_notify` (job 37064) on a Sunday logged `No lunch post for 2026-10-18; nothing to notify` and sent nothing.
+
+  Not yet seen:
+
+  - A lunch notification, the digest's LOW case arriving silent, and a tap: lunch landing on today's day in the WebView, the digest opening the feed. The phone was locked during the check and adb cannot enter the PIN.
+  - Either cron firing on its own and reaching the phone.
+  - **The lock screen hides the text.** The notification has Android's default visibility, `PRIVATE`, so the locked phone showed only "Episteme • now". The ntfy app's notifications showed their text there (0056). Whether that is wanted is open.
 
 - **Notifications on their own clock, and the icon on a phone** (0056, shipped 2026-09-10). The topic path below was replaced by UnifiedPush on 2026-10-18 (0064); what it proved about the crons and the wording still holds.
 
@@ -73,7 +79,6 @@ Watch the next pipeline run rather than assuming these.
 
   - **Neither cron has fired on its own** (06:00 and 09:00 UTC). The two `@app.periodic` registrations have only been seen in the worker's startup log.
   - Four of `compose`'s five branches are unwatched against a real row. Only `status != succeeded` has occurred, and the pipeline has not succeeded since the settings existed, so no digest has ever listed a headline.
-  - `matsedel_notify` has never run on a day with **no** post, which is the silent branch.
   - The whole PWA half is untouched for the same reason: Chrome fetching the manifest, the install prompt, and the three icons on a launcher that crops them. Both need the phone unlocked, and adb cannot enter the PIN.
 
 - **A run that loses llama-server halfway** (0055, shipped 2026-09-10). The stage half is live-verified. `summarize_posts`, run against the real database with `LLM_FAST_BASE_URL` pointed at a closed port, raised `LLMUnavailable` after **one** attempt with 36 posts due. On 2026-09-04 the same queue cost 36 attempts and returned 0. The check faked only the pause, which is the loop's first statement and was on (manual, since 06:10 that day). Everything else was real.
