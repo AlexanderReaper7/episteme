@@ -27,6 +27,7 @@ from .bench import router as bench_router
 from .chat import router as chat_router
 from .correspondents import router as correspondents_router
 from .glance import router as glance_router
+from .push import router as push_router
 from .errors import install_error_handlers
 from .feedback import feed_context as feedback_contexts
 from .feedback import post_context as feedback_context
@@ -84,6 +85,8 @@ app.include_router(chat_router)
 app.include_router(correspondents_router)
 # Glance is core's own page, not a correspondent's, so it sits outside `/c` (0046).
 app.include_router(glance_router)
+# The Android app's UnifiedPush registrations (0064).
+app.include_router(push_router)
 # After the routers, so a failure anywhere in them renders the error page rather
 # than a bare `Internal Server Error` (0043). `/api` keeps its JSON bodies.
 install_error_handlers(app)

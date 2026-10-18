@@ -243,3 +243,7 @@ def test_the_launcher_icon_is_current():
     spec.loader.exec_module(gen)
     xml, _, _ = gen.build(gen.SOURCE.read_text(encoding="utf-8"))
     assert gen.OUT.read_text(encoding="utf-8") == xml, "run: uv run tools/build_android_icon.py"
+    small = gen.build_notification(gen.SOURCE.read_text(encoding="utf-8"))
+    assert gen.OUT_NOTIFICATION.read_text(encoding="utf-8") == small, (
+        "run: uv run tools/build_android_icon.py"
+    )

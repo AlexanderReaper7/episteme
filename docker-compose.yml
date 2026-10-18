@@ -49,15 +49,13 @@ services:
       # The key InferMux knows each process by (0058). web and worker mount
       # different keys here, and InferMux reads the class from the key.
       LLM_API_KEY_FILE: /run/secrets/infermux-key
-      # Notifications (ntfy, 0056). Empty NTFY_BASE_URL is the off switch: the
-      # digest and the lunch push return before building a message. The topics
-      # are separate so lunch can be muted without muting the digest, and
-      # PUBLIC_BASE_URL is the address the PHONE opens, never web:8200.
+      # Notifications (UnifiedPush through ntfy, 0056, 0064). Where a push goes
+      # is the push_endpoints table, filled by the app; no row is the off switch.
+      # An endpoint under NTFY_PUBLIC_URL, ntfy's tailnet name, is sent to
+      # NTFY_BASE_URL instead, because no container resolves the tailnet.
       NTFY_BASE_URL: ${NTFY_BASE_URL:-}
+      NTFY_PUBLIC_URL: ${NTFY_PUBLIC_URL:-}
       NTFY_TOKEN: ${NTFY_TOKEN:-}
-      NTFY_TOPIC_DIGEST: ${NTFY_TOPIC_DIGEST:-episteme}
-      NTFY_TOPIC_LUNCH: ${NTFY_TOPIC_LUNCH:-episteme}
-      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
     # Same bind-mount as the worker: pre-migration dumps land beside the regular
     # backups, on the host, outside the pgdata volume.
     volumes:
@@ -93,7 +91,7 @@ services:
       - ${AUDIO_DIR:-./media}:/media
     ports:
       - "127.0.0.1:8200:8200"
-    # svc:episteme on the tailnet, the name the phone opens (PUBLIC_BASE_URL).
+    # svc:episteme on the tailnet, the name the phone opens (the app's BASE_URL).
     # DockTail publishes from these labels and REMOVES any serve entry no label
     # claims, so a hand-run `tailscale serve` for this lasts about three minutes.
     labels:

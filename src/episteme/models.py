@@ -766,6 +766,27 @@ class AppState(Base):
     )
 
 
+class PushEndpoint(Base):
+    """One device the notifications go to (0064): a UnifiedPush registration of
+    the Android app, as its distributor handed it over.
+
+    The keys are RFC 8291's, base64url without padding as the connector gives
+    them: the app's P-256 public key (87 characters) and its auth secret (22).
+    Every push is encrypted to them, so a row without both is not a device we can
+    talk to and the columns are NOT NULL. A row is deleted when the app reports
+    its own unregistration, or when the push service answers 404 or 410 for it."""
+
+    __tablename__ = "push_endpoints"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    url: Mapped[str] = mapped_column(Text, unique=True)
+    p256dh: Mapped[str] = mapped_column(String(100))
+    auth: Mapped[str] = mapped_column(String(32))
+    registered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
 # --- Benchmarking (docs/benchmarks/plan.md, 0039) ---------------------------------
 #
 # Deliberately NOT pruned by prune_job_history. These rows are small and their

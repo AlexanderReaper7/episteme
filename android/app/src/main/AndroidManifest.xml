@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".EpistemeApplication"
@@ -45,6 +46,15 @@
             <meta-data
                 android:name="service.api.version"
                 android:value="7" />
+        </service>
+        <!-- UnifiedPush (0064): the distributor's events, delivered by the
+             connector's own exported receiver. Not exported itself. -->
+        <service
+            android:name=".push.EpistemePushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
         </service>
     </application>
 

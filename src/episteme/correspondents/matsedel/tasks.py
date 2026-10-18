@@ -134,9 +134,6 @@ async def matsedel_notify() -> None:
     week it does its reading on Monday and then does nothing at all until the
     following Monday, while the menu it stored is served on five separate days.
     """
-    if not notify.enabled():
-        log.info("No ntfy configured; skipping the lunch notification")
-        return
     today = datetime.now(ZoneInfo(settings.display_timezone)).date()
     href = day_href(today)
     async with SessionLocal() as session:
@@ -154,13 +151,7 @@ async def matsedel_notify() -> None:
             return
         title = post.title or f"Lunch on {today}"
         message = lunch_message(post.summary)
-    await notify.publish(
-        settings.ntfy_topic_lunch,
-        title,
-        message,
-        tags=("plate_with_cutlery",),
-        click=notify.link(href),
-    )
+    await notify.publish("lunch", title, message, path=href)
 
 
 @app.periodic(cron=settings.matsedel_notify_cron)

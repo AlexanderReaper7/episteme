@@ -378,21 +378,20 @@ class Settings(BaseSettings):
     tts_latency: str = "balanced"  # normal (best quality) | balanced | low
     audio_dir: str = "/media"  # narration audio lands here (host bind-mount in compose)
 
-    # --- Notifications (ntfy; 0056) ---
-    # Empty base URL is the off switch for every push: nothing is built, nothing
-    # is sent, and no job fails for it. The same shape as llm_warden_url.
-    ntfy_base_url: str = ""  # e.g. https://ntfy.example.ts.net
-    ntfy_token: str = ""  # tk_... ; sent as Authorization: Bearer
-    # Two topics, defaulting to the same one. Splitting them is how the phone
-    # mutes lunch without muting the digest, which is a subscription the ntfy app
-    # owns rather than a flag here.
-    ntfy_topic_digest: str = "episteme"
-    ntfy_topic_lunch: str = "episteme"
+    # --- Notifications (UnifiedPush through ntfy; 0056, 0064) ---
+    # Where a push goes is not configured here: each device the app registers is
+    # a row in push_endpoints, and no row is the off switch. What is configured is
+    # how the worker reaches the push service. ntfy writes its own public origin
+    # into every endpoint it hands the phone, the tailnet name, which the
+    # containers cannot resolve (they have no tailscale client). An endpoint under
+    # ntfy_public_url is therefore sent to ntfy_base_url instead, the same server
+    # by the address the worker does reach. Any other endpoint is used as given.
+    ntfy_base_url: str = ""  # e.g. http://host.docker.internal:6003
+    ntfy_public_url: str = ""  # e.g. https://ntfy.example.ts.net, ntfy's `base-url`
+    # tk_... ; sent as Authorization: Bearer. The server denies by default, so
+    # this account needs write on `up*`, the prefix of every UnifiedPush topic.
+    ntfy_token: str = ""
     ntfy_timeout_seconds: float = 10.0
-    # Where a notification's tap-through goes: this app as the PHONE reaches it,
-    # which is the tailnet address, not web_internal_url (compose service DNS,
-    # meaningless off the docker network). Empty = notifications with no link.
-    public_base_url: str = ""
     # 06:00 UTC is 08:00 in Vanersborg through the summer and 07:00 through the
     # winter, the same drift matsedel_cron accepts and for the same reason: the
     # worker's zone is UTC and a cron that chased the wall clock would need a

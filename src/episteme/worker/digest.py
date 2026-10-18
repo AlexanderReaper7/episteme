@@ -92,8 +92,8 @@ def _stage_line(run: PipelineRun) -> str:
 
 def compose(
     run: PipelineRun | None, cards: list[Post], now: datetime
-) -> tuple[str, str, tuple[str, ...], int]:
-    """(title, message, tags, priority) for the run, whatever state it is in.
+) -> tuple[str, str, int]:
+    """(title, message, priority) for the run, whatever state it is in.
 
     Pure, so the wording is testable without a database or a network.
     """
@@ -101,7 +101,6 @@ def compose(
         return (
             "Episteme: no run yet",
             "No pipeline run has finished. Nothing has been written.",
-            ("hourglass",),
             notify.DEFAULT,
         )
     age = now - run.finished_at
@@ -111,7 +110,6 @@ def compose(
             "Episteme: no run last night",
             f"The last run finished {hours}h ago and ended {run.status}."
             + (f"\n{run.error}" if run.error else ""),
-            ("warning",),
             notify.HIGH,
         )
     if run.status != "succeeded":
@@ -121,14 +119,12 @@ def compose(
         return (
             f"Episteme: run {run.status}",
             (run.error or "No detail recorded.") + f"\n{_stage_line(run)}".rstrip(),
-            ("warning",),
             notify.HIGH,
         )
     if not cards:
         return (
             "Episteme: nothing new",
             f"The run succeeded and added no cards.\n{_stage_line(run)}".rstrip(),
-            ("sleeping",),
             notify.LOW,
         )
     headlines = "\n".join(
@@ -141,29 +137,18 @@ def compose(
     return (
         f"Episteme: {len(cards)} new card{plural}",
         f"{headlines}\n\n{_stage_line(run)}".rstrip(),
-        ("newspaper",),
         notify.DEFAULT,
     )
 
 
 @app.task(name="episteme.send_digest")
 async def send_digest() -> None:
-    """Read the newest finished run and push its digest."""
-    if not notify.enabled():
-        log.info("No ntfy configured; skipping the digest")
-        return
+    """Read the newest finished run and push its digest. A tap opens the feed."""
     async with SessionLocal() as session:
         run = await latest_finished_run(session)
         cards = await cards_since(session, run.started_at) if run is not None else []
-        title, message, tags, priority = compose(run, cards, datetime.now(UTC))
-    await notify.publish(
-        settings.ntfy_topic_digest,
-        title,
-        message,
-        tags=tags,
-        priority=priority,
-        click=notify.link("/"),
-    )
+        title, message, priority = compose(run, cards, datetime.now(UTC))
+    await notify.publish("digest", title, message, priority=priority)
 
 
 @app.periodic(cron=settings.digest_cron)

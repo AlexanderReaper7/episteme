@@ -76,6 +76,8 @@ dependencies {
     // Hands the shipped profile to ART on first launch. Without the Play Store
     // nothing else does, and a sideloaded APK stays interpreted and JIT-compiled.
     implementation(libs.androidx.profileinstaller)
+    // Notifications over UnifiedPush, with ntfy's app as the distributor (0064).
+    implementation(libs.unifiedpush.connector)
     // The launcher panel's protocol, vendored from Neo Feed (0062).
     implementation(project(":launcherclient"))
     baselineProfile(project(":baselineprofile"))

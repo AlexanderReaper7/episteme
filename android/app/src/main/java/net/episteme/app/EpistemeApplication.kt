@@ -8,15 +8,26 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewStartUpConfig
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import net.episteme.app.data.Api
+import net.episteme.app.push.Notifications
 import okhttp3.OkHttpClient
 
 class EpistemeApplication : Application(), SingletonImageLoader.Factory {
     val client: OkHttpClient by lazy { OkHttpClient() }
     val api: Api by lazy { Api(BuildConfig.BASE_URL, client) }
 
+    /** For work a service starts and does not wait for, such as handing the
+     * server a push endpoint: the process outlives the call that asked for it. */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onCreate() {
         super.onCreate()
+        // Before any push can arrive: a notification posted to a channel that does
+        // not exist is dropped. Creating an existing channel changes nothing.
+        Notifications.createChannels(this)
         // The first WebView in a process starts Chromium, and done lazily that
         // happens on the main thread when a diagram scrolls into view: on the
         // emulator it blocked input for over 5s and raised an ANR mid-fling. Started

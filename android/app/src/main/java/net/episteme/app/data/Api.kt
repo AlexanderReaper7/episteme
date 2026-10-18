@@ -10,6 +10,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNamingStrategy
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -101,6 +102,18 @@ class Api(baseUrl: String, val client: OkHttpClient) {
         send("DELETE", url("api", "feedback", feedbackId.toString()))
     }
 
+    /** Hand the server this device's UnifiedPush endpoint and the keys every
+     * push to it is encrypted with (0064). A repeat of the same URL replaces the keys. */
+    suspend fun registerPush(endpoint: String, p256dh: String, auth: String) {
+        val body = json.encodeToString(PushRegistration(endpoint, p256dh, auth))
+        send("POST", url("api", "push", "endpoints"), body)
+    }
+
+    /** Forget an endpoint the distributor took back. Idempotent on the server. */
+    suspend fun unregisterPush(endpoint: String) {
+        send("DELETE", url("api", "push", "endpoints") { addQueryParameter("url", endpoint) })
+    }
+
     private fun url(vararg segments: String, query: HttpUrl.Builder.() -> Unit = {}): HttpUrl =
         base.newBuilder().apply {
             segments.forEach { addPathSegment(it) }
@@ -112,8 +125,12 @@ class Api(baseUrl: String, val client: OkHttpClient) {
         return json.decodeFromString(body)
     }
 
-    private suspend fun send(method: String, url: HttpUrl): String = withContext(Dispatchers.IO) {
-        val body = if (method == "POST") ByteArray(0).toRequestBody() else null
+    private suspend fun send(method: String, url: HttpUrl, jsonBody: String? = null): String = withContext(Dispatchers.IO) {
+        val body = when {
+            jsonBody != null -> jsonBody.toRequestBody("application/json".toMediaType())
+            method == "POST" -> ByteArray(0).toRequestBody()
+            else -> null
+        }
         val request = Request.Builder().url(url).method(method, body).build()
         client.newCall(request).execute().use { response ->
             val text = response.body.string()

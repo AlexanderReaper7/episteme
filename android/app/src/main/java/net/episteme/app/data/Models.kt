@@ -101,3 +101,18 @@ data class GlanceGroup(val name: String, val lines: List<GlanceLine> = emptyList
 
 @Serializable
 data class GlanceLine(val text: String, val label: Boolean = false)
+
+/** `POST /api/push/endpoints` (0064): the connector's endpoint and RFC 8291 keys. */
+@Serializable
+data class PushRegistration(val url: String, val p256dh: String, val auth: String)
+
+/** One push as `notify.payload` writes it. `kind` is the notification channel;
+ * `path` is where a tap goes, routed like a link, and null opens the feed. */
+@Serializable
+data class PushNotice(
+    val kind: String,
+    val title: String,
+    val message: String,
+    val priority: Int = 3,
+    val path: String? = null,
+)

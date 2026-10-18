@@ -66,10 +66,16 @@ data class Opened(val destination: String, val title: String)
 /** Brings the app forward onto [destination], or just forward when it is null.
  * An app already running keeps its back stack and gets the destination on top. */
 fun openInApp(context: Context, destination: String?, title: String = "") {
+    context.startActivity(appIntent(context, destination, title))
+}
+
+/** The intent [openInApp] starts, for a caller that hands it to the system to
+ * start later instead, such as a notification's tap (0064). */
+fun appIntent(context: Context, destination: String?, title: String = ""): Intent {
     val intent = Intent(context, MainActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     if (destination != null) intent.putExtra(EXTRA_DESTINATION, destination).putExtra(EXTRA_TITLE, title)
-    context.startActivity(intent)
+    return intent
 }
 
 fun Intent.opened(): Opened? =
