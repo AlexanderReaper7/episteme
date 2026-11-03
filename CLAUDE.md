@@ -28,7 +28,7 @@ Phases 1 to 4 are built and live. "Live" and "tested" are different claims:
 | feed cards written by `summarize` (0050) | live-verified 2026-08-30: full backfill of 683 posts in 78 minutes, all 688 published posts carry a card |
 | card layout: a third picture, measured clamp (0052); header burger (0053) | live-verified 2026-08-31 in Firefox at 2560x1400, 900x600 and 390x844 |
 | Reddit, one source per subreddit through the reader's session (0065) | built 2026-11-03, NOT yet watched: no `REDDIT_COOKIE` yet |
-| aggregator pivot (0066): aggregates read inside Episteme; categories, rules, a fact check on every story, the article bar | built 2026-11-03, rehearsed the same day on a copy of the live database (migrations, triage, check, web, app), NOT yet deployed |
+| aggregator pivot (0066): aggregates read inside Episteme; categories, rules, a fact check on every story, the article bar | built 2026-11-03, rehearsed the same day on a copy of the live database (migrations, triage, check, web, app), deployed 13:34. The pipeline is still paused (since 2026-10-18), so no live story has been checked |
 | notifications (0056), drawn by the app over UnifiedPush (0064) | the ntfy-topic path was live-verified 2026-09-10. The UnifiedPush path that replaced it was built 2026-10-18 and watched the same day: a digest pushed, decrypted by the connector and drawn on the `digest` channel. No tap, no lunch push and no cron firing on its own yet |
 
 **Read [docs/verification.md](docs/verification.md) before claiming a path works.** It holds the paths that were rewritten but not yet observed running, and the open content-quality gaps.
@@ -56,6 +56,11 @@ GET    /health  # /admin is the dashboard, single-user, no auth
 # did not have). Import the MODULE below: `from episteme.llm import gateway` gives
 # the singleton re-exported by llm/__init__, so hasattr on it is a false negative.
 docker compose build worker && docker compose up -d worker
+# A pull that carries a migration reaches web at once, through that mount and
+# --reload, while the schema is still the old one: on 2026-11-03 the API hung for
+# the three minutes until migrate ran. Stop web before pulling; `up` starts it
+# again after migrate has finished.
+docker compose stop web
 docker compose exec -T worker python -c "import importlib; print(hasattr(importlib.import_module('episteme.llm.gateway'), '_as_llm_error'))"
 
 # Jobs (ingest cron */30, pipeline 03:00). Stages are data-driven: each picks up
