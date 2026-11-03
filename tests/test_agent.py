@@ -7,13 +7,16 @@ which imports them from there at call time (`llm/tools.py`'s docstring says why
 there is only one of each).
 """
 
+import asyncio
 import json
+import time
 
 import pytest
 
 import episteme.llm.agent as agent
 import episteme.research as research
 from episteme.config import settings
+from episteme.llm.gateway import LLMGateway
 from episteme.llm.harness import Harness
 from episteme.llm.tools import Tool, ToolContext, WriteProposed, function
 
@@ -544,3 +547,29 @@ async def test_a_closed_port_raises_even_after_the_budget(monkeypatch):
     monkeypatch.setattr(agent, "gateway", _SlowGateway(clock, seconds=40, error=gone))
     with pytest.raises(agent.LLMUnavailable):
         await agent.run_tool_loop(_looking_harness(), [])
+
+
+async def test_a_server_that_never_answers_is_cut_off_at_the_budget(monkeypatch):
+    """The same bound through the real gateway and a real socket: the timeout is
+    httpx's, per request, and nothing in a fake gateway can show that it fires.
+    Without it this test waits out `llm_timeout_seconds`."""
+    held = []  # the server's ends of the connections, kept open and silent
+
+    async def accept(reader, writer):
+        held.append(writer)
+
+    server = await asyncio.start_server(accept, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    for role in ("", "main_", "fast_", "embed_", "chat_"):
+        monkeypatch.setattr(settings, f"llm_{role}base_url", "")
+    monkeypatch.setattr(settings, "llm_base_url", f"http://127.0.0.1:{port}/v1")
+    monkeypatch.setattr(agent, "gateway", LLMGateway())
+    harness = _looking_harness()
+    harness.wall_clock_seconds = 0.5
+    started = time.monotonic()
+    try:
+        assert await agent.run_tool_loop(harness, [{"role": "user", "content": "go"}]) == ""
+    finally:
+        server.close()
+    assert time.monotonic() - started < 2
+    assert held  # the request did reach the server, and waited on it
