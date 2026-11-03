@@ -41,6 +41,9 @@ services:
       TTS_ENABLED: ${TTS_ENABLED:-false}
       TTS_DEFAULT_VOICE: ${TTS_DEFAULT_VOICE:-}
       TTS_OPUS_BITRATE: ${TTS_OPUS_BITRATE:-64000}
+      # The reader's Reddit session (0065): the whole Cookie header of a logged-in
+      # browser, sent to REDDIT_BASE_URL and nowhere else. Empty reads no Reddit.
+      REDDIT_COOKIE: ${REDDIT_COOKIE:-}
       # InferMux's root, for the dashboard's InferMux panel (0060). Empty
       # disables the panel. The pause needs no URL here: the warden pushes it to
       # /api/pipeline/announce (0057).
