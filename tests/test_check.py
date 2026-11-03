@@ -242,10 +242,18 @@ def minted(monkeypatch):
     return calls
 
 
-async def _apply(story, result, session=None, rule_ids=frozenset({3})):
+FOUND = {"url": "https://agency.example/release", "title": "The release"}
+
+
+async def _apply(story, result, session=None, rule_ids=frozenset({3}), fetch_log=(FOUND,)):
     session = session or _Session()
     await check.apply_verdict(
-        session, story, result, fetch_log=[], item_urls=set(), rule_ids=set(rule_ids)
+        session,
+        story,
+        result,
+        fetch_log=list(fetch_log),
+        item_urls={"https://ars.example/1"},
+        rule_ids=set(rule_ids),
     )
     return session
 
@@ -253,11 +261,37 @@ async def _apply(story, result, session=None, rule_ids=frozenset({3})):
 @pytest.mark.parametrize("verdict", ["corroborated", "primary", "unverified", "disputed"])
 async def test_a_kept_verdict_mints_the_card_and_archives_nothing(verdict, minted):
     story = _story()
-    session = await _apply(story, CheckResult(note=" Checked. ", verdict=verdict, broken_rule=None))
+    result = CheckResult(
+        note=" Checked. ", evidence_urls=[FOUND["url"]], verdict=verdict, broken_rule=None
+    )
+    session = await _apply(story, result)
     assert minted == [7]
     assert session.executed == []
     assert story.check_verdict == verdict and story.check_note == "Checked."
     assert story.checked_at is not None
+
+
+@pytest.mark.parametrize(
+    ("cited", "fetched"),
+    [
+        (["https://ars.example/1"], [{"url": "https://ars.example/1"}]),  # its own outlet
+        (["https://agency.example/release"], []),  # cited, never fetched
+        ([], [FOUND]),  # fetched, not cited
+    ],
+)
+async def test_a_corroboration_with_no_evidence_is_stored_as_unconfirmed(cited, fetched, minted):
+    """Seen live 2026-11-03: search unreachable, and three stories came back
+    corroborated by the outlets in their own cluster."""
+    story = _story()
+    result = CheckResult(
+        note="Several outlets report it.",
+        evidence_urls=cited,
+        verdict="corroborated",
+        broken_rule=None,
+    )
+    await _apply(story, result, fetch_log=fetched)
+    assert story.check_verdict == "unverified" and story.check_evidence == []
+    assert minted == [7]
 
 
 @pytest.mark.parametrize("verdict", ["false", "rejected"])

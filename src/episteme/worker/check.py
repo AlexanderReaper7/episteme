@@ -176,9 +176,14 @@ async def apply_verdict(
     """Store one verdict and make the feed agree with it. Does not commit."""
     from .pipeline import ensure_aggregate_post
 
-    story.check_verdict = result.verdict
-    story.check_note = result.note.strip() or None
     story.check_evidence = evidence(fetch_log, result.evidence_urls, item_urls)
+    # "corroborated" is a source the check itself found, and the evidence is the
+    # pages it found and cited, so a corroboration with none is unconfirmed. Seen
+    # live 2026-11-03 with search unreachable: three stories came back corroborated
+    # by nothing but their own outlets.
+    unsupported = result.verdict == "corroborated" and not story.check_evidence
+    story.check_verdict = "unverified" if unsupported else result.verdict
+    story.check_note = result.note.strip() or None
     # A rule id the prompt did not list is the model's invention, not a record.
     story.broken_rule_id = (
         result.broken_rule
@@ -231,7 +236,7 @@ async def _check_story(
         item_urls={item.url for item in items},
         rule_ids=rule_ids,
     )
-    log.info("Check: story %d %s: %s", story.id, result.verdict, result.note)
+    log.info("Check: story %d %s: %s", story.id, story.check_verdict, result.note)
     return True
 
 
