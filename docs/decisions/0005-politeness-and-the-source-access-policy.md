@@ -3,6 +3,7 @@
 - Date: 2026-07-17 (policy), 2026-07-18 (per-source pacing)
 - Status: accepted
 - Amended by: [0065](0065-reddit-is-read-through-the-readers-own-session.md), 2026-11-03: Reddit is read through the reader's session despite its robots.txt; every other host keeps the robots.txt line, now checked in code for pages a Reddit post links to.
+- Amended 2026-11-03: a 403 that escalation does not get past cools the source down as a 429 does, and the block survives a stronger mode failing some other way.
 - Rule: all source HTTP goes through `polite_get`. Never raise request volume. Never fetch a robots.txt-disallowed path.
 
 ## Context
@@ -17,7 +18,7 @@ Every source request goes through `ingest/http.py:polite_get`:
 
 - one global throttle, minimum 2s gap, drawn ~N(3s, 1s), applied before every request
 - conditional GETs, with ETag and Last-Modified persisted on `Source`
-- a 429 sets a persisted per-source `cooldown_until`, honoring `Retry-After`
+- a block sets a persisted per-source `cooldown_until`, honoring `Retry-After`: a 429, or a 403 still answered after escalation (`worker/tasks.py:block_cooldown_seconds`). Until 2026-11-03 only a 429 did, and only when the escalated attempt also answered 429, so a refusal was retried by the job queue twice more and again on the next half-hourly run. In the week to 2026-11-03 that was 543 attempts on Phys.org, which 429s `impersonate`, and 912 on Sky & Telescope, which answers a Cloudflare challenge in every mode and stored nothing after 2026-10-02: each attempt one request in `impersonate` and one in the browser, whose mode was never persisted because it failed too.
 
 The user's standing policy for a source that fails or returns degraded content: use any **non-destructive** means to make it work. Non-destructive excludes spamming and high volume. TLS impersonation, and a headless browser if it comes to that, are in scope. Two hard lines: never raise request volume, the throttle and the cooldowns stay; and never fetch a robots.txt-disallowed path, reading robots.txt's literal bytes rather than a summary of them.
 

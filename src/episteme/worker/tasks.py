@@ -48,7 +48,26 @@ async def _fetch_with_escalation(adapter, source: Source) -> list[RawItem]:
             stronger,
         )
         source.config = {**source.config, "http_mode": stronger}
-        return await adapter.fetch(source, _since(source))
+        try:
+            return await adapter.fetch(source, _since(source))
+        except Exception as retry_exc:
+            if isinstance(retry_exc, FetchError) and retry_exc.status_code in BLOCKED_STATUSES:
+                raise
+            # The source refused us, and the stronger mode failing some other way
+            # does not unsay it: the block is what earns the cooldown that stops
+            # the retries. Before 2026-11-03 it was lost here, and Phys.org was
+            # asked again three times every half hour for weeks.
+            raise exc from retry_exc
+
+
+def block_cooldown_seconds(exc: FetchError) -> int | None:
+    """How long a source that answered `exc` is left alone, or None when `exc` is
+    not a block. A 429 is an explicit "slow down"; a 403 that survived escalation
+    is a refusal the next attempt would hit just the same. Either way retrying is
+    more volume against a site that said no (0005), so both cool down."""
+    if exc.status_code not in BLOCKED_STATUSES:
+        return None
+    return parse_retry_after(exc.headers.get("Retry-After")) or settings.rate_limit_cooldown_seconds
 
 
 @app.task(name="episteme.ingest_source", retry=2)
@@ -69,22 +88,21 @@ async def ingest_source(source_id: int) -> None:
         try:
             raw_items = await _fetch_with_escalation(adapter, source)
         except FetchError as exc:
-            if exc.status_code == 429:
-                # Rate-limited: retrying now makes it worse. Honor Retry-After
-                # (fall back to a long default) and let a later run pick it up.
-                # Any http_mode escalation is committed alongside the cooldown, so
-                # the next attempt starts in the stronger mode.
-                seconds = (
-                    parse_retry_after(exc.headers.get("Retry-After"))
-                    or settings.rate_limit_cooldown_seconds
-                )
-                source.cooldown_until = now + timedelta(seconds=seconds)
-                await session.commit()
-                log.warning(
-                    "Source %r rate-limited (429); cooling down for %ds", source.name, seconds
-                )
-                return
-            raise
+            seconds = block_cooldown_seconds(exc)
+            if seconds is None:
+                raise
+            # Blocked: retrying now makes it worse, so a later run picks it up and
+            # /admin shows the cooldown. Any http_mode escalation is committed
+            # alongside it, so the next attempt starts in the stronger mode.
+            source.cooldown_until = now + timedelta(seconds=seconds)
+            await session.commit()
+            log.warning(
+                "Source %r blocked (%d); cooling down for %ds",
+                source.name,
+                exc.status_code,
+                seconds,
+            )
+            return
 
         # Skip items we already have before paying for full-text extraction.
         hashes = {content_hash(item.url): item for item in raw_items}

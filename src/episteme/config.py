@@ -67,7 +67,8 @@ class Settings(BaseSettings):
     polite_delay_min_seconds: float = 2.0
     polite_delay_mean_seconds: float = 3.0
     polite_delay_stddev_seconds: float = 1.0
-    # Fallback cooldown after a 429 without a Retry-After header.
+    # Cooldown after a block (a 429 without Retry-After, or a 403 that escalation
+    # did not get past), during which the source is not fetched at all.
     rate_limit_cooldown_seconds: int = 3600
     # Reddit (0065). The reader's logged-in session, the whole `Cookie` header
     # copied from a browser: anonymous reads answer 403 or a login page. Sent to
