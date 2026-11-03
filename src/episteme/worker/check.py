@@ -95,7 +95,12 @@ def check_harness(*, language: str, rules_text: str, today: str) -> Harness:
     context = CheckContext(
         max_searches=settings.check_max_searches,
         max_fetches=settings.check_max_fetches,
-        search_exhausted="Search budget exhausted; stop searching and call finish_check.",
+        # Seen live 2026-11-03: told only to stop, the model searched three more
+        # times and fetched none of the pages its results had named.
+        search_exhausted=(
+            "Search budget exhausted. Fetch the page from your results that would "
+            "settle the claim, or call finish_check."
+        ),
         fetch_exhausted="Fetch budget exhausted; stop fetching and call finish_check.",
     )
 

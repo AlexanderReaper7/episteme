@@ -91,7 +91,8 @@ Then call finish_check, and you will be asked for the verdict:
 - "corroborated": an independent source you found confirms the central claim.
 - "primary": the item is itself the source of what it says, and is what it claims to be:
   an official announcement, a paper, a release note, a court ruling, or an author's own
-  review, analysis or tutorial.
+  review, analysis or tutorial. An outlet reporting an announcement is not primary: it
+  is corroborated once you have fetched the announcement or an independent report.
 - "unverified": plausible, but nothing you found confirms it yet. The reader sees it
   labelled as unconfirmed.
 - "disputed": credible sources contradict it, or the experts it quotes disagree. The
