@@ -157,3 +157,61 @@ def test_the_page_date_is_the_published_time_with_its_offset():
     assert page_published(html) == datetime(2026, 10, 10, 7, 21, 7, tzinfo=UTC)
     assert page_published("<html></html>") is None
     assert page_published('<meta property="article:published_time" content="soon">') is None
+
+
+SVT_FOOTER = (
+    "Så arbetar vi\n\nSVT:s nyheter ska stå för saklighet och opartiskhet. Det vi publicerar "
+    "ska vara sant och relevant. Läs mer om hur vi arbetar.\n\nVal 2026\n\n"
+    "- GuideRegeringsbildningen steg för stegSå ser vägen framåt ut"
+)
+
+
+def test_svt_text_ends_where_its_standards_blurb_begins():
+    from episteme.ingest.page import strip_boilerplate
+
+    body = "Polisen grep 15 personer.\n\nJO ska nu avgöra saken."
+    url = "https://www.svt.se/nyheter/inrikes/x"
+    for footer in (SVT_FOOTER, "# " + SVT_FOOTER, "## " + SVT_FOOTER):
+        assert strip_boilerplate(url, f"{body}\n\n{footer}") == body
+    assert strip_boilerplate("https://svt.se/nyheter/x", f"{body}\n\n{SVT_FOOTER}") == body
+    verifierar = "Så arbetar vi på SVT Verifierar\n\nSVT Verifierar kombinerar journalistik."
+    assert strip_boilerplate(url, f"{body}\n\n{verifierar}") == body
+
+
+def test_the_cut_needs_the_whole_line_and_the_site():
+    from episteme.ingest.page import strip_boilerplate
+
+    inside = "Rektorn berättar: Så arbetar vi med tryggheten.\n\nMer text."
+    assert strip_boilerplate("https://www.svt.se/x", inside) == inside
+    other = f"Text.\n\n{SVT_FOOTER}"
+    assert strip_boilerplate("https://www.dn.se/x", other) == other
+    assert strip_boilerplate("https://notsvt.se/x", other) == other
+    assert strip_boilerplate("https://www.svt.se/x", None) is None
+
+
+async def test_an_svt_page_is_stored_without_its_footer(monkeypatch):
+    import httpx
+
+    from episteme.ingest import page
+    from episteme.ingest.http import FetchResponse
+
+    paragraphs = "".join(
+        f"<p>Stycke {n} om händelsen, med tillräckligt mycket text för att räknas som brödtext.</p>"
+        for n in range(1, 5)
+    )
+    html = (
+        "<html><head><title>Rubrik | SVT Nyheter</title></head><body><article>"
+        f"<h1>Rubrik</h1>{paragraphs}"
+        "<h2>Så arbetar vi</h2><p>SVT:s nyheter ska stå för saklighet och opartiskhet. "
+        "Det vi publicerar ska vara sant och relevant.</p>"
+        "</article></body></html>"
+    )
+
+    async def fake_get(url, **kwargs):
+        return FetchResponse(200, html.encode(), html, httpx.Headers({"Content-Type": "text/html"}))
+
+    monkeypatch.setattr(page, "polite_get", fake_get)
+    extracted = await page.extract_url("https://www.svt.se/nyheter/inrikes/x", mode="polite")
+    assert "Stycke 4 om händelsen" in extracted.text
+    assert "Så arbetar vi" not in extracted.text
+    assert "saklighet" not in extracted.text

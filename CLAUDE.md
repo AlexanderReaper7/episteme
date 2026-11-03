@@ -27,7 +27,7 @@ Phases 1 to 4 are built and live. "Live" and "tested" are different claims:
 | Matsedel reads until the week exists (0054) | live-verified 2026-09-05: week 36 repaired 2 of 4 -> 4 of 4 kitchens, 0 placeholders; the skip runs a whole week in 0.1s with no outbound request; all four live pages raise `NotPublishedYet` for next week. The daily CRON firing on its own is not yet watched |
 | feed cards written by `summarize` (0050) | live-verified 2026-08-30: full backfill of 683 posts in 78 minutes, all 688 published posts carry a card |
 | card layout: a third picture, measured clamp (0052); header burger (0053) | live-verified 2026-08-31 in Firefox at 2560x1400, 900x600 and 390x844 |
-| Reddit, one source per subreddit through the reader's session (0065) | built 2026-11-03, NOT yet watched: no `REDDIT_COOKIE` yet |
+| Reddit, one source per subreddit through the reader's session (0065) | built 2026-11-03. Read once through the live worker with the reader's cookie: 10 posts of one subreddit. No subreddit is a source yet, so no scheduled ingest has run |
 | aggregator pivot (0066): aggregates read inside Episteme; categories, rules, a fact check on every story, the article bar | built 2026-11-03, rehearsed the same day on a copy of the live database (migrations, triage, check, web, app), deployed 13:34. The pipeline is still paused (since 2026-10-18), so no live story has been checked |
 | notifications (0056), drawn by the app over UnifiedPush (0064) | the ntfy-topic path was live-verified 2026-09-10. The UnifiedPush path that replaced it was built 2026-10-18 and watched the same day: a digest pushed, decrypted by the connector and drawn on the `digest` channel. No tap, no lunch push and no cron firing on its own yet |
 

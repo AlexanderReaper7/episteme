@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 import trafilatura
 from trafilatura import extract_metadata
@@ -82,6 +83,34 @@ def page_title(title: str | None, sitename: str | None) -> str | None:
     return title
 
 
+# The line that opens a site's own boilerplate, by host: everything from it to the
+# end of the text is the site talking about itself, never the article. favor_recall
+# keeps it, and the page is read inside Episteme (0066). A line, not a selector,
+# because the same cut has to apply to text already stored, whose markup is gone.
+# SVT, 2026-11-03: 314 of 321 stored svt.se items held its standards blurb, two of
+# them SVT Verifierar's own, and in each of the 56 that went on past it what
+# followed was one topic box: a title and a list of links to other SVT articles.
+_BOILERPLATE_STARTS = {
+    "svt.se": ("Så arbetar vi", "Så arbetar vi på SVT Verifierar"),
+}
+
+
+def strip_boilerplate(url: str, text: str | None) -> str | None:
+    """`text` cut at the first line that opens its site's boilerplate, a heading
+    or a plain line, so matching is on the whole line and never inside a paragraph."""
+    if not text:
+        return text
+    host = (urlsplit(url).hostname or "").lower()
+    for site, starts in _BOILERPLATE_STARTS.items():
+        if host != site and not host.endswith("." + site):
+            continue
+        for start in starts:
+            match = re.search(rf"^(?:#+ )?{re.escape(start)}$", text, re.MULTILINE)
+            if match:
+                text = text[: match.start()].rstrip()
+    return text
+
+
 async def extract_page(url: str, source: Source) -> ExtractedItem:
     return await extract_url(
         url, mode=source_mode(source), host_gap_seconds=source_host_gap(source)
@@ -110,6 +139,7 @@ async def extract_url(url: str, *, mode: HttpMode, host_gap_seconds: float = 0.0
         output_format="markdown",
         include_formatting=True,
     )
+    text = strip_boilerplate(url, text)
     media_refs = []
     title = None
     try:

@@ -1,7 +1,7 @@
 # 0066. The feed is an aggregator that checks what it carries, read inside Episteme
 
 - Date: 2026-11-03
-- Status: decided 2026-11-03, built 2026-11-03. Reading inside Episteme: `web/pages.py`, migration db3edfdb2376. Categories, rules, the check and the article bar: `categories.py`, `rules.py`, `worker/check.py`, migration 081292cf2b80. What has been watched running is in [verification.md](../verification.md).
+- Status: decided 2026-11-03, built 2026-11-03. Reading inside Episteme: `web/pages.py`, migration db3edfdb2376. Categories, rules, the check and the article bar: `categories.py`, `rules.py`, `worker/check.py`, migration 081292cf2b80. The boilerplate cut: migration 079fc4fa8c82. What has been watched running is in [verification.md](../verification.md).
 - Amends: [0047](0047-a-post-stores-its-destination.md) (an aggregate links out to its primary item) and [0063](0063-a-general-news-feed-in-the-sources-language.md) (triage's generous `write` bar).
 - Rule: most of the feed is aggregate posts, filtered by the reader's own rules and fact-checked one story at a time by an agent with tools. A story that fails the check is dropped, and a checked post carries its verdict. Every post is read inside Episteme: an aggregate inlines its items' stored content, and the original is a cited source rather than the destination. Every story has one category from a fixed two-level list. An article is reserved for a comprehensive piece covering a whole topic or a major event.
 
@@ -34,6 +34,7 @@ The reader handed the build over on 2026-11-03 ("You may iterate and refine ever
 - **Evidence is built in code** from the pages the run fetched and the verdict cited, minus the story's own items, as the writer's further reading is (0007). The note is written in the story's language (0063), since it sits on the card beside a summary in that language.
 - **The first eight rules** were inserted by the migration: the skip list triage carried since 0063, plus clickbait and low-effort posts, which the reader named when asking for crap to be filtered out. In the migration rather than `seeds.py`, because a seed fires into an empty table and would bring them back after the reader deleted every one. Rules are numbered by row id, so a model naming the rule a story broke names a row, and `/tune` shows how many stories each has dropped.
 - **Categories are backfilled by a stage,** `categorize`, one fast call per published story with none. It stays in the nightly run because in the steady state it costs nothing.
+- **A site's own boilerplate is cut where the page is stored.** That was the reader's choice on 2026-11-03, over leaving it and over also keeping templated pages such as SVT Väst's daily "Nyheter från dagen" from clustering across days. The mechanism is the agent's: `ingest/page.py:strip_boilerplate`, a per-host table of the line that opens the boilerplate, with everything from it to the end dropped. A line rather than a CSS selector, because migration 079fc4fa8c82 had to make the same cut in stored text whose markup is gone. SVT's standards blurb is the only entry.
 - **Navigation:** `/category/<leaf>` on the web, a chip bar in the app, both from `categories.SECTIONS`. A section's page holds its sub-sections' stories too. A filed post has no category, so it appears only in the whole feed.
 
 ## Rejected
