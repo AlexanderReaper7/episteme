@@ -111,6 +111,11 @@ ICONS = {
     "embed": "chart--scatter",
     "cluster": "circle-packing",
     "triage": "filter",
+    # Filing into a two-level list of sections (0066).
+    "categorize": "folder--tree",
+    # The fact check, as a stage here and as the verdict line on a card and a
+    # post page: one glyph for the one meaning (0066).
+    "check": "certificate--check",
     "write": "pen",
     "qa": "task--approved",
     "summarize": "text--short-paragraph",

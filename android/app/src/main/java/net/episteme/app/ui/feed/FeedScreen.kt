@@ -59,6 +59,9 @@ fun FeedScreen(api: Api, open: (String, String) -> Unit, openKey: (NavKey) -> Un
     val list = rememberLazyListState(cacheWindow = LazyLayoutCacheWindow(aheadFraction = 1f, behindFraction = 0.5f))
     val scroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
 
+    // A section's stream starts at its own top, not where the last one was left.
+    LaunchedEffect(state.category) { list.scrollToItem(0) }
+
     LaunchedEffect(list) {
         snapshotFlow {
             val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -88,37 +91,44 @@ fun FeedScreen(api: Api, open: (String, String) -> Unit, openKey: (NavKey) -> Un
             )
         },
     ) { padding ->
-        PullToRefreshBox(
-            isRefreshing = state.refreshing,
-            onRefresh = vm::refresh,
-            modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
-        ) {
-            when {
-                state.cards.isEmpty() && state.loading -> Centered { CircularProgressIndicator() }
-                state.cards.isEmpty() && state.error != null -> Centered { ErrorRow(state.error!!, vm::retry) }
-                state.cards.isEmpty() -> Centered {
-                    Text("No posts yet. The pipeline fills this on its next run.", color = Palette.muted)
-                }
-                else -> LazyColumn(
-                    state = list,
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = padding.calculateBottomPadding() + 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(state.cards, key = { it.postId }, contentType = { it.kind }) { card ->
-                        CardView(
-                            card = card,
-                            onOpen = { open(card.destination, card.title) },
-                            modifier = Modifier.animateItem(),
-                            onToggle = { kind -> vm.toggle(card, kind) },
-                            onTopic = { slug, kind -> vm.toggleTopic(card, slug, kind) },
-                        )
+        Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
+            // Outside the list, so an empty section still offers the way back out.
+            SectionBar(state.sections, state.category, vm::select, Modifier.padding(bottom = 8.dp))
+            PullToRefreshBox(
+                isRefreshing = state.refreshing,
+                onRefresh = vm::refresh,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                when {
+                    state.cards.isEmpty() && state.loading -> Centered { CircularProgressIndicator() }
+                    state.cards.isEmpty() && state.error != null -> Centered { ErrorRow(state.error!!, vm::retry) }
+                    state.cards.isEmpty() && state.category != null -> Centered {
+                        Text("Nothing filed under ${categoryLabel(state.sections, state.category!!)} yet.", color = Palette.muted)
                     }
-                    item(key = "footer") {
-                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                            when {
-                                state.error != null -> ErrorRow(state.error!!, vm::retry)
-                                state.loading -> CircularProgressIndicator()
-                                state.endReached -> Text("That is everything.", color = Palette.muted)
+                    state.cards.isEmpty() -> Centered {
+                        Text("No posts yet. The pipeline fills this on its next run.", color = Palette.muted)
+                    }
+                    else -> LazyColumn(
+                        state = list,
+                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = padding.calculateBottomPadding() + 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(state.cards, key = { it.postId }, contentType = { it.kind }) { card ->
+                            CardView(
+                                card = card,
+                                onOpen = { open(card.destination, card.title) },
+                                modifier = Modifier.animateItem(),
+                                onToggle = { kind -> vm.toggle(card, kind) },
+                                onTopic = { slug, kind -> vm.toggleTopic(card, slug, kind) },
+                            )
+                        }
+                        item(key = "footer") {
+                            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                when {
+                                    state.error != null -> ErrorRow(state.error!!, vm::retry)
+                                    state.loading -> CircularProgressIndicator()
+                                    state.endReached -> Text("That is everything.", color = Palette.muted)
+                                }
                             }
                         }
                     }

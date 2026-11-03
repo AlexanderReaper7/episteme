@@ -13,6 +13,7 @@ Nothing here is edited to reflect later changes. A decision that was replaced ge
 | [0005](0005-politeness-and-the-source-access-policy.md) | Politeness is hard; blocked sources are worked around without raising volume | 2026-07-17 |
 | [0006](0006-two-http-transport-modes.md) | Two HTTP transport modes, chosen per source | 2026-07-18 |
 | [0063](0063-a-general-news-feed-in-the-sources-language.md) | A feed of informative news, not only science, written in its source's language; a first fetch keeps one cluster window; a third transport mode, `browser`, and a `listing` adapter | 2026-10-12 |
+| [0065](0065-reddit-is-read-through-the-readers-own-session.md) | Reddit is read through the reader's own session, one source per subreddit; a page a post links to is checked against its robots.txt in code | 2026-11-03 |
 
 ## LLM plumbing
 
@@ -39,6 +40,7 @@ Nothing here is edited to reflect later changes. A decision that was replaced ge
 | [0026](0026-qa-is-a-tool-harness.md) | QA edits by section index, and gets no network tools | 2026-08-02 |
 | [0028](0028-the-qa-screenshot-is-conditional.md) | QA screenshots only charts and diagrams | 2026-08-02 |
 | [0037](0037-a-reader-requested-story-outranks-the-pipeline.md) | A reader-requested story outranks the pipeline, and says so in a column | 2026-08-11 |
+| [0066](0066-the-feed-is-an-aggregator-that-checks-what-it-carries.md) | The feed is an aggregator: every story fact-checked, filtered by the reader's rules, categorized in two levels, and read inside Episteme; an article covers a whole topic or a major event | 2026-11-03 |
 
 ## The assistant
 

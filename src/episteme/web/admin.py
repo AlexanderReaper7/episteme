@@ -175,15 +175,32 @@ STAGES: tuple[dict, ...] = (
         "triage",
         "triage",
         takes="new stories",
-        makes="write / aggregate / skip",
-        note="The fast model reads a digest of each new story and decides its fate: "
-        "a written article, an aggregation card, or nothing. Cheap, and it is "
-        "what keeps the expensive stage off everything that does not deserve it.",
+        makes="write / aggregate / skip, a category",
+        note="The fast model reads a digest of each new story, applies the reader's "
+        "rules, files it under a category and decides its fate: a written article "
+        "for a major event or a whole topic, the outlets' coverage, or nothing.",
+    ),
+    _job(
+        "categorize",
+        "categorize",
+        takes="stories in the feed with no category",
+        makes="a category",
+        note="Files the stories triaged before categories existed. Triage files every "
+        "new story itself, so this empties after its first runs.",
+    ),
+    _job(
+        "check",
+        "check",
+        takes="stories triage kept, unchecked or grown since",
+        makes="a verdict, the feed card",
+        note="The main model fact-checks each story with web search and the reader's "
+        "rules. A kept story gets its card; a false or rejected one is dropped. "
+        "Minutes per story, bounded by check_budget_seconds a night.",
     ),
     _job(
         "write",
         "write",
-        takes="stories marked write",
+        takes="checked stories marked write",
         makes="article posts",
         note="The main model researches and writes the article in one agentic "
         "conversation, choosing its own rich sections. Nearly all the GPU time "

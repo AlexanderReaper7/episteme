@@ -47,6 +47,10 @@ dependencies = [
     # ECDH, HKDF and AES-GCM. Used directly rather than through http-ece, whose
     # whole job is those three calls.
     "cryptography>=50.0",
+    # robots.txt with the wildcard and `$` rules most sites use, which the stdlib
+    # parser reads literally: a page linked from a Reddit post is on a host nobody
+    # checked by hand, so the check is code (0065).
+    "protego>=0.7",
 ]
 
 [dependency-groups]

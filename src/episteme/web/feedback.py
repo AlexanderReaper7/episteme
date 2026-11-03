@@ -14,9 +14,10 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .. import rules as rules_service
 from ..config import settings
 from ..db import SessionLocal
 from ..models import Post, Source, SourceItem, Story, Topic
@@ -166,9 +167,31 @@ async def _tune_context(
     error: str | None = None,
     topic_error: str | None = None,
     block_error: str | None = None,
+    rule_error: str | None = None,
     saved: int = 0,
 ) -> dict:
     async with SessionLocal() as session:
+        # The reader's rules (0066), each with how many stories it has dropped:
+        # `stories.broken_rule_id` is set by triage's skip and the check's
+        # rejection alike, so the count is what the rule has actually done.
+        dropped = dict(
+            (
+                await session.execute(
+                    select(Story.broken_rule_id, func.count())
+                    .where(Story.broken_rule_id.is_not(None))
+                    .group_by(Story.broken_rule_id)
+                )
+            ).all()
+        )
+        rule_rows = [
+            {
+                "id": rule.id,
+                "text": rule.text,
+                "enabled": rule.enabled,
+                "dropped": dropped.get(rule.id, 0),
+            }
+            for rule in await rules_service.every(session)
+        ]
         state = await profile_service.load(session)
         events = await feedback_service.recent(session, limit=30)
         posts = {
@@ -222,6 +245,9 @@ async def _tune_context(
         "error": error,
         "topic_error": topic_error,
         "block_error": block_error,
+        "rules": rule_rows,
+        "rule_error": rule_error,
+        "max_rule_chars": rules_service.MAX_RULE_CHARS,
         "saved": saved,
     }
 
@@ -405,6 +431,49 @@ async def tune_unblock(
     return templates.TemplateResponse(
         request, "_tune_panel.html", await _tune_context(block_error=error)
     )
+
+
+# --- The reader's rules (0066) ---------------------------------------------------
+# Triage and the fact check are handed the enabled rules on every story. Each
+# route answers with the whole panel, re-read, like every other control here.
+
+
+async def _rule_panel(request: Request, change) -> HTMLResponse:
+    error = None
+    async with SessionLocal() as session:
+        try:
+            await change(session)
+        except rules_service.RuleError as exc:
+            error = str(exc)
+    return templates.TemplateResponse(
+        request, "_tune_panel.html", await _tune_context(rule_error=error)
+    )
+
+
+@router.post("/tune/rules", response_class=HTMLResponse)
+async def tune_rule_add(request: Request):
+    text = (await request.form()).get("text") or ""
+    return await _rule_panel(request, lambda session: rules_service.add(session, text))
+
+
+@router.post("/tune/rules/{rule_id}", response_class=HTMLResponse)
+async def tune_rule_edit(request: Request, rule_id: int):
+    text = (await request.form()).get("text") or ""
+    return await _rule_panel(
+        request, lambda session: rules_service.edit(session, rule_id, text=text)
+    )
+
+
+@router.post("/tune/rules/{rule_id}/enabled", response_class=HTMLResponse)
+async def tune_rule_toggle(request: Request, rule_id: int, value: bool):
+    return await _rule_panel(
+        request, lambda session: rules_service.edit(session, rule_id, enabled=value)
+    )
+
+
+@router.post("/tune/rules/{rule_id}/delete", response_class=HTMLResponse)
+async def tune_rule_delete(request: Request, rule_id: int):
+    return await _rule_panel(request, lambda session: rules_service.delete(session, rule_id))
 
 
 @router.post("/tune/rebuild", response_class=HTMLResponse)

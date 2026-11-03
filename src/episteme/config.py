@@ -69,6 +69,16 @@ class Settings(BaseSettings):
     polite_delay_stddev_seconds: float = 1.0
     # Fallback cooldown after a 429 without a Retry-After header.
     rate_limit_cooldown_seconds: int = 3600
+    # Reddit (0065). The reader's logged-in session, the whole `Cookie` header
+    # copied from a browser: anonymous reads answer 403 or a login page. Sent to
+    # `reddit_base_url` and nowhere else (`ingest/reddit.py:_reddit_get`).
+    reddit_cookie: str = ""
+    # old.reddit.com redirected an anonymous `.json` to its login page where www
+    # answered 403, so old is the host to try with a session first.
+    reddit_base_url: str = "https://old.reddit.com"
+    # A host's robots.txt is read once per this many hours, for the pages a Reddit
+    # post links to (`ingest/robots.py`).
+    robots_cache_hours: float = 24.0
 
     # --- LLM gateway (any OpenAI-compatible server; llama-server in router mode) ---
     # Default endpoint: every role is served from here unless it has its own URL
@@ -216,6 +226,23 @@ class Settings(BaseSettings):
     # research couldn't expand). Model-driven demotion proved unreliable — the writer
     # picked "skip" on rich material — so this is a code-level content-volume check.
     min_write_chars: int = 1200
+
+    # --- The fact check (worker/check.py, 0066) ---
+    # Every story the feed carries passes it, so these are per story and smaller
+    # than the writer's: a check answers one question about one claim. SearXNG
+    # down is check_max_steps = 0, a verdict from the items alone.
+    check_max_searches: int = 3
+    check_max_fetches: int = 3
+    check_max_steps: int = 6
+    check_wall_clock_seconds: int = 180
+    # The stage's share of a night, best stories first. What it does not reach
+    # waits for the next night, and leaves the queue unchecked once its cluster is
+    # older than cluster_window_days. Three hours is the gap between the 03:00 run
+    # and the 06:00 digest.
+    check_budget_seconds: int = 10800
+    # The story text one check reads, primary item first. The same order of
+    # magnitude as the summarizer's: the checker looks for the central claim.
+    max_check_source_chars: int = 24000
 
     # --- User-facing assistant (llm/chat.py, web/chat.py) ---
     # Budgets follow the per-stage pattern (enrich_*, qa_*) rather than inventing

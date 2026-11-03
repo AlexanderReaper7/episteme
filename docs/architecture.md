@@ -185,7 +185,7 @@ one new module, zero core changes.
 | RSS/Atom | `feedparser`; covers most outlets, journals, blogs |
 | Full-article fetch | Follows feed links, readability-style extraction (`trafilatura`) |
 | arXiv / PubMed / HN | Official APIs, rich metadata |
-| Reddit | API (or RSS fallback per subreddit) |
+| Reddit | Built (0065): one source per subreddit, its `.json` listing read through the reader's own session cookie. The Data API needs approval and robots.txt disallows everything |
 | X.com | Playwright-based scraping of accounts/lists (personal use); isolated behind the adapter interface |
 | Playwright generic | Reusable headless-browser fetcher for any site without a feed/API; site-specific extraction configs |
 | Email newsletters | IMAP mailbox polling of a dedicated address; HTML → text |
@@ -340,9 +340,19 @@ A chain of composable stages; each stage is a Procrastinate job, checkpointed in
 ```text
 1. cluster    — group new SourceItems into Stories (embedding similarity + time window)
 2. triage     — `fast` model scores each Story: relevance to profile, learning/
-                entertainment value, credibility signals → write | aggregate | skip.
-                A cheap first pass over everything; the `main` model can overrule
-                its `write` calls during the write stage (demote → aggregate).
+                entertainment value, credibility signals → write | aggregate | skip,
+                under the reader's editorial rules, and files it under one category
+                of a fixed two-level list (0066). `write` is reserved for a major
+                event or a whole topic. A cheap first pass over everything; the
+                `main` model can overrule its `write` calls during the write stage
+                (demote → aggregate). `categorize` backfills the category of
+                stories triaged before categories existed.
+2b. check     — **the `main` model fact-checks every story triage kept** (0066),
+                one bounded tool loop with web_search / fetch_page, ending in a
+                verdict: corroborated, primary, unverified or disputed keep the
+                story and mint its aggregate card; false or rejected (a broken
+                rule, or crap) drop it. Evidence links are built in code from
+                what it fetched. Re-run when the cluster grows.
 3. write      — **the `main` model, agentic and authoritative.** One bounded tool
                 loop per story: web_search / fetch_page (more tools over time) to
                 research as it sees fit, judge whether the story merits an article
@@ -485,7 +495,8 @@ source/paper authority (OpenAlex-informed) + freshness (half-life ~36 h)`.
 *Tier 2 — the aggregation stream (below the divider):*
 
 - Infinite scroll of Google-News-style cluster cards (best headline, snippet,
-  outlet list, links out to originals). No LLM writing — effectively free
+  outlet list). Since 0066 a card opens the outlets' own text inside Episteme,
+  with the originals cited, instead of linking out. No LLM writing — effectively free
   content, so the feed never runs dry.
 - **All feed content is a post (decided 2026-07-18):** each card is an
   identity-only `Post` row (`kind="aggregate"`, no stored content — the card

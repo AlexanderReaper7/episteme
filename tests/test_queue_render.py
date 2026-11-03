@@ -470,6 +470,8 @@ def test_the_stage_chain_is_rendered_in_pipeline_order():
         "embed",
         "cluster",
         "triage",
+        "categorize",
+        "check",
         "write",
         "qa",
         "summarize",

@@ -18,6 +18,10 @@ object Palette {
     val filed = Color(0xFFB48EAD)
     val ok = Color(0xFF17D98E)
     val bad = Color(0xFFC7082F)
+    val warn = Color(0xFFE0AF68)
+    // `--bad-fg` and `--neutral-chip-fg`, the CSS color-mix values worked out.
+    val badFg = Color(0xFFDC667E)
+    val neutralFg = Color(0xFFC0C2C5)
     val bannerBg = Color(0xFF0A0A0D)
 }
 

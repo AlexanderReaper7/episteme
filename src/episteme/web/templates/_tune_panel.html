@@ -26,6 +26,62 @@
     {% endif %}
   </section>
 
+  {# The reader's rules (0066): plain sentences handed to triage and to the fact
+     check with every story. Not a preference the profile learns - a story that
+     breaks one is dropped, and the drop names the rule, which is the count
+     beside it. Disabling keeps that record; deleting forgets the rule and leaves
+     the stories it dropped dropped. #}
+  <section class="tune-card" id="tune-rules">
+    <h2>Your rules</h2>
+    <p class="muted">
+      Every story is judged against these before it reaches the feed, by triage
+      and again by the fact check. A story that breaks one is dropped. Write them
+      the way you would brief an editor.
+    </p>
+    {% if rules %}
+    <ol class="rule-list">
+      {% for rule in rules %}
+      <li class="rule-row{% if not rule.enabled %} is-off{% endif %}">
+        <form class="rule-edit" hx-post="/tune/rules/{{ rule.id }}" hx-target="#tune-panel"
+              hx-swap="outerHTML" hx-disabled-elt="find button">
+          <input type="text" name="text" value="{{ rule.text }}" required
+                 maxlength="{{ max_rule_chars }}" autocomplete="off"
+                 aria-label="rule {{ rule.id }}">
+          <button type="submit" class="rule-save" title="Save this rule">{{ ico.icon("edit") }} save</button>
+        </form>
+        <span class="rule-dropped muted" title="Stories this rule has dropped">
+          {{ rule.dropped }} dropped
+        </span>
+        <button type="button" class="rule-toggle"
+                hx-post="/tune/rules/{{ rule.id }}/enabled?value={{ 'false' if rule.enabled else 'true' }}"
+                hx-target="#tune-panel" hx-swap="outerHTML"
+                title="{{ 'Stop applying this rule' if rule.enabled else 'Apply this rule again' }}"
+                aria-pressed="{{ 'true' if rule.enabled else 'false' }}">
+          {{ ico.icon("toggle-on" if rule.enabled else "toggle-off") }}
+          {{ "on" if rule.enabled else "off" }}
+        </button>
+        <button type="button" class="rule-delete"
+                hx-post="/tune/rules/{{ rule.id }}/delete" hx-target="#tune-panel"
+                hx-swap="outerHTML" hx-confirm="Delete this rule? Switching it off keeps it."
+                title="Delete this rule" aria-label="delete rule {{ rule.id }}">{{ ico.icon("delete") }}</button>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="muted">No rules. Triage and the check judge stories on quality alone.</p>
+    {% endif %}
+    <form class="rule-add" hx-post="/tune/rules" hx-target="#tune-panel"
+          hx-swap="outerHTML" hx-disabled-elt="find button">
+      <input type="text" name="text" required maxlength="{{ max_rule_chars }}"
+             autocomplete="off" aria-label="new rule"
+             placeholder="add a rule, like “No stock tips or price predictions.”">
+      <button type="submit">add</button>
+    </form>
+    {% if rule_error %}
+    <p class="tune-error" role="alert">{{ rule_error }}</p>
+    {% endif %}
+  </section>
+
   <section class="tune-card">
     <div class="tune-card-head">
       <h2>What the feed thinks you like</h2>

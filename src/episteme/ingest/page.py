@@ -1,5 +1,5 @@
 """Fetching and extracting one article page, shared by every adapter whose items
-link to articles (`rss`, `listing`)."""
+link to articles (`rss`, `listing`, and `reddit` for a link post)."""
 
 from __future__ import annotations
 
@@ -83,16 +83,33 @@ def page_title(title: str | None, sitename: str | None) -> str | None:
 
 
 async def extract_page(url: str, source: Source) -> ExtractedItem:
-    response = await polite_get(
+    return await extract_url(
         url, mode=source_mode(source), host_gap_seconds=source_host_gap(source)
     )
+
+
+async def extract_url(url: str, *, mode: HttpMode, host_gap_seconds: float = 0.0) -> ExtractedItem:
+    """`extract_page` for a page that belongs to no source row: one a Reddit post
+    links to, fetched in a mode the caller chose rather than the source's (0065)."""
+    response = await polite_get(url, mode=mode, host_gap_seconds=host_gap_seconds)
     response.raise_for_status()
     # favor_recall keeps more of the body ("prefer more text even when unsure")
     # so short-but-real articles aren't reduced to a caption. Outbound links
     # (e.g. a "Read more" to a richer source) live outside the main content and
     # are NOT recoverable here — the research agent parses those from raw HTML
     # via research.tools.fetch_page instead.
-    text = trafilatura.extract(response.text, include_comments=False, favor_recall=True)
+    # Markdown, because the page is read inside Episteme (0066): an aggregate
+    # renders its items' text, and plain text loses every paragraph break and
+    # heading. No links and no images: a link would be one more way off the page
+    # and a long URL is tokens in every prompt the text reaches, and the page's
+    # pictures come in as media refs, where the closed set and `onerror` apply.
+    text = trafilatura.extract(
+        response.text,
+        include_comments=False,
+        favor_recall=True,
+        output_format="markdown",
+        include_formatting=True,
+    )
     media_refs = []
     title = None
     try:

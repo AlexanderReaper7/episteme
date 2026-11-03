@@ -7,6 +7,7 @@ plain dict builders — the ORM models are the schema."""
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
@@ -16,6 +17,7 @@ from croniter import croniter
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from sqlalchemy import and_, func, or_, select, text, update
+from sqlalchemy.orm import selectinload
 
 from ..config import settings
 from ..db import SessionLocal
@@ -27,7 +29,9 @@ from ..models import (
     JOB_CLASS_SCHEDULER,
     JOB_CLASS_WORK,
     JOB_PLUMBING_CLASSES,
+    LANGUAGES,
     LIVE_STATUSES,
+    POST_KINDS,
     POST_SCOPED_STAGES,
     Feedback,
     InterestProfile,
@@ -82,6 +86,8 @@ DEFERRABLE_TASKS: dict[str, tuple[str, frozenset[str]]] = {
     "embed": ("episteme.pipeline_stage", frozenset({"limit"})),
     "cluster": ("episteme.pipeline_stage", frozenset({"limit"})),
     "triage": ("episteme.pipeline_stage", frozenset({"limit", "story_id"})),
+    "categorize": ("episteme.pipeline_stage", frozenset({"limit", "story_id"})),
+    "check": ("episteme.pipeline_stage", frozenset({"limit", "story_id"})),
     "write": ("episteme.pipeline_stage", frozenset({"limit", "story_id"})),
     "qa": ("episteme.pipeline_stage", frozenset({"limit", "post_id"})),
     "summarize": ("episteme.pipeline_stage", frozenset({"limit", "post_id"})),
@@ -328,6 +334,52 @@ async def api_sources():
             ).all()
         )
     return [{**_source_dict(s), "item_count": counts.get(s.id, 0)} for s in sources]
+
+
+#: Reddit's own rule for a subreddit name: letters, digits and underscores, at
+#: most 21 characters.
+_SUBREDDIT_RE = re.compile(r"[A-Za-z0-9_]{2,21}")
+#: A new subreddit's starting config (0065). The day's top 10, read every two
+#: hours, because every story the feed keeps is fact-checked (0066) and that
+#: check costs minutes of GPU per story where the read costs seconds of network.
+#: Edit the row to change any of it.
+REDDIT_DEFAULTS = {
+    "listing": "top",
+    "t": "day",
+    "limit": 10,
+    "comments": 8,
+    "fetch_interval_minutes": 120,
+    "http_mode": "impersonate",
+}
+
+
+@router.post("/sources/reddit")
+async def api_add_subreddit(subreddit: str, language: str | None = None):
+    """Add one subreddit as a `reddit` source (0065). 409 if it is already one."""
+    name = subreddit.strip().removeprefix("r/").strip("/")
+    if not _SUBREDDIT_RE.fullmatch(name):
+        raise HTTPException(422, f"{subreddit!r} is not a subreddit name")
+    if language is not None and language not in LANGUAGES:
+        raise HTTPException(422, f"language must be one of {sorted(LANGUAGES)}")
+    async with SessionLocal() as session:
+        existing = (
+            await session.execute(
+                select(Source.id).where(
+                    Source.type_name == "reddit",
+                    func.lower(Source.config["subreddit"].astext) == name.lower(),
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            raise HTTPException(409, f"r/{name} is already source {existing}")
+        config = {"subreddit": name, **REDDIT_DEFAULTS}
+        if language is not None:
+            config["language"] = language
+        source = Source(type_name="reddit", name=f"r/{name}", config=config)
+        session.add(source)
+        await session.commit()
+        await session.refresh(source)
+        return _source_dict(source)
 
 
 @router.get("/sources/stats")
@@ -1173,11 +1225,46 @@ async def api_post_narrate(post_id: int, voice: str | None = None):
 
 @router.get("/posts/{post_id}")
 async def api_post(post_id: int):
+    """One post as the app's native reader reads it. Title and sections are
+    `web/pages.py`'s, so an aggregate arrives with its items inlined (0066) and
+    the reader renders it like an article."""
+    from dataclasses import asdict
+
+    from . import cards, pages
+
     async with SessionLocal() as session:
-        post = (await session.execute(select(Post).where(Post.id == post_id))).scalar_one_or_none()
+        post = (
+            await session.execute(
+                select(Post)
+                .options(
+                    selectinload(Post.story).selectinload(Story.items).joinedload(SourceItem.source)
+                )
+                .where(Post.id == post_id)
+            )
+        ).scalar_one_or_none()
     if post is None:
         raise HTTPException(404)
-    return _post_dict(post, with_sections=True)
+    items = list(post.story.items)
+    data = _post_dict(post, with_sections=True)
+    data["title"] = pages.title(post, items)
+    data["sections"] = pages.sections(post, items)
+    # Whose text an inlined page is, for the byline an article gives Episteme.
+    inlined = POST_KINDS[post.kind].renders == "items"
+    data["outlets"] = list(dict.fromkeys(i.source.name for i in items)) if inlined else []
+    # The verdict and the category, decided where the cards decide them (0066).
+    check = cards.check_of(post.kind, post.story)
+    data["check"] = asdict(check) if check else None
+    data["category"], data["category_label"] = cards.category_of(post.story)
+    return data
+
+
+@router.get("/categories")
+async def api_categories():
+    """The feed's sections and sub-sections (0066), for a client's section bar.
+    `slug` is what `/api/feed?category=` takes."""
+    from .. import categories
+
+    return categories.as_json()
 
 
 # --- Feedback + interest profile --------------------------------------------------

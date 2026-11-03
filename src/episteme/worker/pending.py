@@ -18,11 +18,13 @@ is the one stage whose "due" is not a predicate over indexed columns.
 
 from __future__ import annotations
 
-from sqlalchemy import Select, and_, func, or_, select
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import Select, and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import settings
-from ..models import POST_KINDS, Post, SourceItem, Story
+from ..models import CHECK_KEPT, POST_KINDS, Post, SourceItem, Story
 from ..recommend import blocks
 from ..recommend.profile import ProfileState
 
@@ -41,6 +43,44 @@ def triage_pending() -> Select:
     return select(Story).where(Story.status == "new", Story.item_count > 0)
 
 
+#: The verdicts that keep a story in the editorial pipeline. A filed story never
+#: has one: a correspondent's post arrives finished (0046).
+_KEPT_BY_TRIAGE = ("write", "aggregate")
+
+
+def _not_blocked(profile: ProfileState) -> list:
+    """The block as a pipeline filter. A reader-requested story is exempt."""
+    block_filters = blocks.filters(profile, Story.id)
+    return [or_(Story.origin == "user", and_(*block_filters))] if block_filters else []
+
+
+def categorize_pending() -> Select:
+    """Stories in the feed with no category: the ones triaged before categories
+    existed (0066). Triage files every story it judges, so this empties once."""
+    return select(Story).where(
+        Story.category.is_(None),
+        Story.triage_decision.in_(_KEPT_BY_TRIAGE),
+        exists(select(Post.id).where(Post.story_id == Story.id, Post.status == "published")),
+    )
+
+
+def check_pending(profile: ProfileState) -> Select:
+    """Stories triage kept that the fact check has not judged, or judged before
+    their cluster grew past `checked_at` (0066).
+
+    Only inside the clustering window: an older story takes no new items, and
+    the night is better spent on news that is still current. Blocked stories wait,
+    as they do for the writer, so a block never costs main-model time."""
+    since = datetime.now(UTC) - timedelta(days=settings.cluster_window_days)
+    return select(Story).where(
+        Story.triage_decision.in_(_KEPT_BY_TRIAGE),
+        Story.status.in_(("triaged", "aggregated", "written")),
+        Story.last_item_at >= since,
+        or_(Story.checked_at.is_(None), Story.checked_at < Story.last_item_at),
+        *_not_blocked(profile),
+    )
+
+
 def write_pending(profile: ProfileState) -> Select:
     """Blocked stories are excluded rather than demoted: the block is a display
     decision and must not destroy pipeline state, so it takes the profile.
@@ -49,12 +89,17 @@ def write_pending(profile: ProfileState) -> Select:
     this in front of me"; naming a URL says "put this in front of me", and the
     later, more specific instruction wins. Without the exemption a request could
     be swallowed with no error anywhere, which is the failure mode blocks are
-    most prone to (see blocks.escape_like)."""
-    block_filters = blocks.filters(profile, Story.id)
+    most prone to (see blocks.escape_like).
+
+    Only a story the fact check kept (0066): an article costs minutes of the main
+    model, and writing one about a claim the check will drop is the most
+    expensive way to show the reader nothing. A reader-requested story does not
+    wait for the check, for the reason it is exempt from a block."""
     return select(Story).where(
         Story.status == "triaged",
         Story.triage_decision == "write",
-        *([or_(Story.origin == "user", and_(*block_filters))] if block_filters else []),
+        or_(Story.origin == "user", Story.check_verdict.in_(CHECK_KEPT)),
+        *_not_blocked(profile),
     )
 
 
@@ -136,6 +181,8 @@ async def stage_backlog(session: AsyncSession, profile: ProfileState) -> dict[st
         "embed": await count(session, embed_pending()),
         "cluster": await count(session, cluster_pending()),
         "triage": await count(session, triage_pending()),
+        "categorize": await count(session, categorize_pending()),
+        "check": await count(session, check_pending(profile)),
         "write": await count(session, write_pending(profile)),
         "qa": await count(session, qa_pending()),
         "summarize": await count(session, summarize_pending()),
@@ -147,5 +194,16 @@ async def stage_backlog(session: AsyncSession, profile: ProfileState) -> dict[st
     }
     return {
         stage: {"due": counts.get(stage), "blocked": blocked.get(stage)}
-        for stage in ("embed", "cluster", "triage", "write", "qa", "summarize", "narrate", "score")
+        for stage in (
+            "embed",
+            "cluster",
+            "triage",
+            "categorize",
+            "check",
+            "write",
+            "qa",
+            "summarize",
+            "narrate",
+            "score",
+        )
     }

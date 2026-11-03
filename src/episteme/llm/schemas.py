@@ -9,6 +9,12 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, Field, TypeAdapter, model_validator
 
+from ..categories import LEAVES
+
+
+#: A story's category, as the grammar sees it: one leaf of the fixed list (0066).
+Category = Literal[LEAVES]
+
 
 class TriageResult(BaseModel):
     decision: Literal["write", "aggregate", "skip"]
@@ -19,7 +25,47 @@ class TriageResult(BaseModel):
         ge=0, description="How informative + interesting; ~0-10, higher is better"
     )
     topics: list[str] = Field(min_length=1, max_length=3)
+    category: Category
+    #: The id of the reader's rule a "skip" breaks, if one does (0066). Checked
+    #: against the rules the prompt listed, in code. Required, null allowed: a key
+    #: with a default is optional in the grammar, and on 2026-11-03 the check left
+    #: it out of a rejection whose note named the rule.
+    broken_rule: int | None
     reason: str = Field(max_length=500)
+
+
+class CategoryResult(BaseModel):
+    category: Category
+
+
+class CheckResult(BaseModel):
+    """The fact check's closing verdict on one story (0066).
+
+    The note comes first so the verdict is written after the account of what was
+    found, not justified after it. `predates` is not here: only the migration
+    that introduced the check writes it.
+
+    `max_length` is a runaway guard, as on `CardSummary`, and the length is
+    asked for in the prompt as a sentence count. Measured 2026-11-03 on three
+    live stories at `max_length=400`: all three notes came back exactly 400
+    characters long, cut mid-word."""
+
+    note: str = Field(
+        description="One or two short sentences: what the source that settled it says",
+        max_length=1000,
+    )
+    #: Narrowed in code to the pages the run actually fetched, the way the
+    #: writer's `further_reading_urls` is (0007).
+    evidence_urls: list[str] = Field(default_factory=list, max_length=6)
+    verdict: Literal["corroborated", "primary", "unverified", "disputed", "false", "rejected"]
+    #: Required, null allowed, for the reason on `TriageResult.broken_rule`.
+    broken_rule: int | None
+
+    @model_validator(mode="after")
+    def _reads_as_finished(self) -> "CheckResult":
+        if not _ends_a_sentence(self.note):
+            raise ValueError("note ends mid-sentence - write a shorter one that finishes")
+        return self
 
 
 class TopicIntent(BaseModel):
@@ -90,6 +136,11 @@ class TopicMatches(BaseModel):
     matches: list[TopicMatch]
 
 
+def _ends_a_sentence(text: str) -> bool:
+    """A guillotined string ends mid-word; a written one ends on punctuation."""
+    return text.strip().endswith((".", "!", "?", '"', "'", ")", "…", "”", "»"))
+
+
 class CardSummary(BaseModel):
     """The `summarize` stage's whole output: the text of one feed card (0050).
 
@@ -121,7 +172,7 @@ class CardSummary(BaseModel):
 
     @model_validator(mode="after")
     def _reads_as_finished(self) -> "CardSummary":
-        if not self.summary.strip().endswith((".", "!", "?", '"', "'", ")", "…")):
+        if not _ends_a_sentence(self.summary):
             raise ValueError("summary ends mid-sentence - write a shorter one that finishes")
         return self
 

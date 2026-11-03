@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -49,9 +51,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import net.episteme.app.data.Api
+import net.episteme.app.data.Check
 import net.episteme.app.data.Post
 import net.episteme.app.data.Voices
 import net.episteme.app.playback.Narration
+import net.episteme.app.ui.feed.CheckLine
 import net.episteme.app.ui.formatAt
 import net.episteme.app.ui.theme.Palette
 
@@ -168,12 +172,17 @@ private fun Article(api: Api, narration: Narration, vm: ArticleViewModel, post: 
                     Text(post.title.orEmpty(), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.size(6.dp))
                     val meta = listOfNotNull(
-                        "Episteme",
+                        post.categoryLabel,
+                        post.outlets.joinToString(" · ").ifEmpty { "Episteme" },
                         post.readingTimeMinutes?.let { "$it min" },
                         post.difficulty,
                         formatAt(post.generatedAt).ifEmpty { null },
                     )
                     Text(meta.joinToString("  ·  "), style = MaterialTheme.typography.labelMedium, color = Palette.muted)
+                    post.check?.let { check ->
+                        Spacer(Modifier.size(12.dp))
+                        CheckBlock(check, open)
+                    }
                     if (post.topics.isNotEmpty()) {
                         Spacer(Modifier.size(10.dp))
                         TopicChips(post.topics)
@@ -223,6 +232,28 @@ private fun Article(api: Api, narration: Narration, vm: ArticleViewModel, post: 
                 TextButton(onClick = { open("/post/${post.id}/provenance", "Provenance") }, contentPadding = PaddingValues(0.dp)) {
                     Text("Provenance")
                 }
+            }
+        }
+    }
+}
+
+/** The verdict whole, with the pages it rests on (0066), as the post page's
+ * `.post-check` aside draws it. */
+@Composable
+private fun CheckBlock(check: Check, open: (String, String) -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .border(1.dp, Palette.border, RoundedCornerShape(8.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        CheckLine(check, maxLines = Int.MAX_VALUE)
+        check.evidence.forEach { page ->
+            TextButton(onClick = { open(page.url, page.title) }, contentPadding = PaddingValues(start = 22.dp)) {
+                Text(
+                    if (page.outlet.isEmpty()) page.title else "${page.title} (${page.outlet})",
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
     }

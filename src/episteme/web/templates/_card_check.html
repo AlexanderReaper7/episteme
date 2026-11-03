@@ -1,0 +1,10 @@
+{# The fact check's verdict (0066), on the kinds it judges: the label, then the
+   note saying what was checked and what was found. At most two lines on the
+   card; the post page shows the whole note with its evidence. A story published
+   before the check existed (`predates`) wears nothing. #}
+{% if card.check %}
+<p class="card-check card-check--{{ card.check.verdict }}">
+  {{ ico.icon("check") }}
+  <span class="card-check-text"><strong>{{ card.check.label }}</strong>{% if card.check.note %} · {{ card.check.note }}{% endif %}</span>
+</p>
+{% endif %}

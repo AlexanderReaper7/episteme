@@ -65,6 +65,7 @@ def test_boosted_public_nav_returns_content_fragment():
     feed_ctx = {
         "feed": {"posts": [], "has_more": False, "next_cursor": None, "first_page": True},
         "fallback": None,
+        "category_nav": {"all_active": True, "sections": [], "subs": []},
     }
     html = _body(
         render(

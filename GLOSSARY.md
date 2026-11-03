@@ -10,7 +10,7 @@ Any single item in the feed, of whatever kind. All feed content is a post (0011)
 
 ### Kind
 
-A post's skeleton: `article`, `aggregate` or `filed`. The spec reserves `micro` and `game` (§12). The set is `models.POST_KINDS`, which records for each kind whether it renders itself (0047), whether QA reviews it and whether the profile scores it; `Post.kind` refuses a value that is not in it, so a new kind cannot exist without answering all three.
+A post's skeleton: `article`, `aggregate` or `filed`. The spec reserves `micro` and `game` (§12). The set is `models.POST_KINDS`, which records for each kind what its page renders (its sections, its story's items, or nothing because it links out; 0047, 0066), whether QA reviews it and whether the profile scores it; `Post.kind` refuses a value that is not in it, so a new kind cannot exist without answering all three.
 
 ### Article
 
@@ -18,11 +18,11 @@ The long-form written kind, what the writer produces. Title and typed sections a
 
 ### Aggregate
 
-A cluster card. It stores no body: the card renders its story's items at read time and links straight to the primary item. It does store a [summary](#summary), and that paragraph is the whole thing Episteme says about the story, since the card opens nothing (0050).
+A cluster, read inside Episteme. It stores no body: its card and its page both render its story's items at read time, the page inlining each outlet's stored text with the originals as sources (`web/pages.py`, 0066). It stores a [summary](#summary), the card's text (0050). Until 0066 the card linked straight out to the primary item.
 
 ### Summary
 
-The text on a feed card, and for an [aggregate](#aggregate) card the only thing the reader gets. Three to five sentences that stand alone: what happened, the numbers that carry it, what it changes. Not a hook and never a tease, which is what it was until 2026-08-30 (0050). The [`summarize`](#stage) stage is its only author for kinds that declare `summarized`, and it writes from the FINISHED post rather than a draft of it, so a card cannot describe something the post does not say. A [filed](#filed) post's summary is its correspondent's own words and no stage rewrites it. A post is not in the feed until it has one.
+The text on a feed card, and what the reader decides on before opening the post. Three to five sentences that stand alone: what happened, the numbers that carry it, what it changes. Not a hook and never a tease, which is what it was until 2026-08-30 (0050). The [`summarize`](#stage) stage is its only author for kinds that declare `summarized`, and it writes from the FINISHED post rather than a draft of it, so a card cannot describe something the post does not say. A [filed](#filed) post's summary is its correspondent's own words and no stage rewrites it. A post is not in the feed until it has one.
 
 ### Section
 
@@ -30,15 +30,31 @@ One typed member of the nine-member union in `llm/schemas.py`, the unit an artic
 
 ### Href
 
-Where a post's card and its canonical URL both go (0047). NULL means the post renders itself at `/post/{id}`; an aggregate's is its primary item's URL, a filed post's is its correspondent's page. A post carries a body exactly when its href is NULL, and the database enforces it.
+Where a post's card and its canonical URL both go (0047). NULL means the post renders itself at `/post/{id}`, an aggregate included since 0066; a filed post's is its correspondent's page. A post with an href carries no body, and the database enforces it (`ck_posts_offsite_has_no_body`).
 
 ### Primary item
 
-The item that stands for a story: earliest `published_at`, then lowest `id` (0047). It supplies an aggregate card's title, source name, snippet and destination, and the language every post and card of the story is written in (0063), which is why it is one definition rather than four call sites.
+The item that stands for a story: earliest `published_at`, then lowest `id` (0047). It supplies an aggregate's title, source name and snippet, the item its page leads with, and the language every post and card of the story is written in (0063), which is why it is one definition rather than four call sites.
 
 ### Story
 
 A cluster of source items about the same underlying event or paper. Every post hangs off one; `Post.story_id` is NOT NULL.
+
+### Category
+
+Where a story is filed, one leaf of a fixed two-level list after Google News' sections (0066): a section such as `health`, or a sub-section such as `technology/ai`. The list is `categories.SECTIONS`, code rather than rows, because triage's grammar is built from it. Navigation only: a section's feed at `/category/<leaf>` holds its own stories and every sub-section's. Not a [topic](#topic), which is the free vocabulary the profile learns against. A filed post has none.
+
+### Rule
+
+One of the reader's plain-language editorial rules, a row in `editorial_rules` edited on `/tune` (0066). Triage and the [check](#check) are both handed the enabled rules, numbered by row id, and a story that breaks one is dropped with `stories.broken_rule_id` naming it. Disabling a rule keeps that record; deleting it sets the id to NULL.
+
+### Check
+
+The fact check: one agentic run per story on the `main` model with `web_search` and `fetch_page`, after triage and before the writer (`worker/check.py`, 0066). It ends in a [verdict](#verdict), and a kept verdict is what puts a story in the feed, because the check mints its aggregate card. It runs again when the story's cluster grows past `checked_at`.
+
+### Verdict
+
+What the check found, stored on the story with a note and the evidence it rests on. Kept: `corroborated` (an independent source confirms it), `primary` (the item is itself the source), `unverified`, `disputed`. Dropped: `false` and `rejected`, which archive what the story published. `predates` is not a finding: the migration gave it to every story published before the check existed, and a card wears no verdict for it.
 
 ### Publish at
 
@@ -64,7 +80,7 @@ One row naming an adapter plus its config. It carries a credibility rating, HTTP
 
 ### Adapter
 
-The per-source-type implementation of `fetch` and `extract`, registered by `type_name` (0002). `rss` reads a feed; `listing` reads a page of article links, for a publisher whose feed is closed (0063); both extract articles through `ingest/page.py`.
+The per-source-type implementation of `fetch` and `extract`, registered by `type_name` (0002). `rss` reads a feed; `listing` reads a page of article links, for a publisher whose feed is closed (0063); both extract articles through `ingest/page.py`. `reddit` reads one subreddit through the reader's session, and its item is the thread: the self text or the linked page, then the top comments (0065).
 
 ### SourceItem
 
@@ -78,11 +94,11 @@ The two HTTP transport modes (0006). Both obey the same throttle; only the finge
 
 ### Stage
 
-One named step: `embed`, `cluster`, `triage`, `write`, `qa`, `summarize`, `narrate`, `score`. Each picks up whatever rows are unprocessed, so stages run independently.
+One named step: `embed`, `cluster`, `triage`, `categorize`, `check`, `write`, `qa`, `summarize`, `narrate`, `score`. Each picks up whatever rows are unprocessed, so stages run independently. `categorize` files the stories triaged before [categories](#category) existed.
 
 ### Triage
 
-The `fast` model's verdict on a cluster: `write`, `aggregate` or `skip`.
+The `fast` model's verdict on a cluster: `write`, `aggregate` or `skip`, under the reader's [rules](#rule), with a [category](#category) and a quality score. `write` is reserved for a major event or a whole topic (0066). Triage mints no card; the [check](#check) does.
 
 ### Attempt
 

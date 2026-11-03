@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -18,8 +19,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,14 +36,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import net.episteme.app.data.Card
+import net.episteme.app.data.Check
 import net.episteme.app.ui.formatAt
 import net.episteme.app.ui.theme.Palette
 
@@ -87,6 +96,7 @@ fun CardView(
                 fontWeight = FontWeight.SemiBold,
             )
             if (body != null) body() else card.summary?.let { Summary(it) }
+            card.check?.let { CheckLine(it, Modifier.padding(top = 8.dp)) }
             if (card.topics.isNotEmpty()) {
                 Spacer(Modifier.size(8.dp))
                 TopicChips(card.topics)
@@ -147,7 +157,43 @@ private fun Meta(card: Card) {
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, color = color, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        // Where the story is filed (0066). Words here, not a link: a tap on the
+        // card opens the post, and the section bar is how a section is chosen.
+        card.categoryLabel?.let { Text(it, color = Palette.neutralFg, style = MaterialTheme.typography.labelMedium) }
         parts.forEach { Text(it, color = Palette.muted, style = MaterialTheme.typography.labelMedium) }
+    }
+}
+
+/** The colour a verdict wears, the web's `--verdict` per `.card-check--*`. */
+fun verdictColor(verdict: String): Color = when (verdict) {
+    "corroborated", "primary" -> Palette.ok
+    "disputed" -> Palette.warn
+    "false", "rejected" -> Palette.badFg
+    else -> Palette.neutralFg
+}
+
+/** The fact check's verdict and its note (0066), at most [maxLines] lines: two on
+ * a card, the whole note on the article. */
+@Composable
+fun CheckLine(check: Check, modifier: Modifier = Modifier, maxLines: Int = 2) {
+    val color = verdictColor(check.verdict)
+    Row(modifier, verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(
+            Icons.Outlined.Verified,
+            contentDescription = null,
+            tint = color,
+            modifier = Modifier.size(16.dp).padding(top = 2.dp),
+        )
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(color = color, fontWeight = FontWeight.Bold)) { append(check.label) }
+                check.note?.let { append(" · "); append(it) }
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = Palette.muted,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

@@ -75,6 +75,10 @@ def _render(sections):
     # test is about sections, so it supplies the "no signals yet" shape.
     return templates.env.get_template("post.html").render(
         post=post,
+        title=post.title,
+        sections=post.sections,
+        inlined=False,
+        outlets=[],
         fb={
             "post_id": post.id,
             "signals": {},

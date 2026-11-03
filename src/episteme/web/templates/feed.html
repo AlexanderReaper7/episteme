@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 
-{% block title %}Feed{% endblock %}
+{% block title %}{{ category_label or "Feed" }}{% endblock %}
 
 {% block content %}
+{% include "_category_bar.html" %}
 {% if fallback %}
 <p class="note">The pipeline hasn't produced posts or story clusters yet - showing raw
 source items. Trigger a run with:

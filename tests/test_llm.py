@@ -27,7 +27,7 @@ async def test_complete_json_valid():
         return httpx.Response(
             200,
             json=_completion(
-                '{"decision": "write", "quality_score": 7.5, "topics": ["astronomy"], "reason": "solid research"}'
+                '{"decision": "write", "quality_score": 7.5, "topics": ["astronomy"], "category": "science/space", "broken_rule": null, "reason": "solid research"}'
             ),
         )
 
@@ -50,7 +50,7 @@ async def test_complete_json_retries_on_invalid_then_succeeds():
         return httpx.Response(
             200,
             json=_completion(
-                '{"decision": "skip", "quality_score": 0.5, "topics": ["noise"], "reason": "spam"}'
+                '{"decision": "skip", "quality_score": 0.5, "topics": ["noise"], "category": "technology", "broken_rule": null, "reason": "spam"}'
             ),
         )
 
@@ -78,7 +78,7 @@ async def test_complete_json_falls_back_to_json_object_format():
         return httpx.Response(
             200,
             json=_completion(
-                '{"decision": "aggregate", "quality_score": 3, "topics": ["tech"], "reason": "ok"}'
+                '{"decision": "aggregate", "quality_score": 3, "topics": ["tech"], "category": "technology", "broken_rule": null, "reason": "ok"}'
             ),
         )
 
@@ -443,7 +443,7 @@ async def test_chat_sends_grammar_safe_schema():
 
 # --- The key InferMux knows this process by (0058) ----------------------------
 
-_TRIAGE = '{"decision": "write", "quality_score": 7.5, "topics": ["astronomy"], "reason": "solid research"}'
+_TRIAGE = '{"decision": "write", "quality_score": 7.5, "topics": ["astronomy"], "category": "science/space", "broken_rule": null, "reason": "solid research"}'
 
 
 async def test_every_call_carries_the_key_from_the_file(tmp_path, monkeypatch):

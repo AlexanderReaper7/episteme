@@ -4,7 +4,8 @@
 aggregated article took two clicks through a page whose only content was a
 relisting of the cluster the card had already shown. The rule that replaces it
 (0047) is that a post stores where its content lives: NULL `href` means it
-renders itself, anything else is where both the card and `/post/{id}` go.
+renders itself, anything else is where both the card and `/post/{id}` go. An
+aggregate renders itself since 0066, from its story's items.
 
 The parametrization is over `models.POST_KINDS`, not over the two names that
 happen to be in it today, for the same reason `test_chat_tools.py` iterates the
@@ -21,7 +22,7 @@ from types import SimpleNamespace
 import pytest
 from starlette.requests import Request
 
-from episteme.models import POST_KINDS, Post, primary_item_key
+from episteme.models import POST_KINDS, Post
 from episteme.web import app as web_app
 from episteme.web import cards
 from episteme.web.templating import _format_dt, templates
@@ -50,7 +51,13 @@ def _item(**kw):
 def _card(**kw):
     """A feed card's worth of post, whatever the kind."""
     story = SimpleNamespace(
-        topics=["astro"], last_item_at=datetime(2026, 7, 21, 8, 0), items=[_item()]
+        topics=["astro"],
+        last_item_at=datetime(2026, 7, 21, 8, 0),
+        items=[_item()],
+        category=None,
+        check_verdict=None,
+        check_note=None,
+        check_evidence=[],
     )
     base = dict(
         id=200,
@@ -94,7 +101,8 @@ def _render(post, labels=None) -> str:
 # decision `POST_KINDS` records.
 BUILDERS = {
     "article": lambda: _card(kind="article", sections=[{"type": "prose", "text": "x"}]),
-    "aggregate": lambda: _card(kind="aggregate", href=AGGREGATE_HREF, sections=[]),
+    # Read inside Episteme (0066): no href, no body, its page is its items.
+    "aggregate": lambda: _card(kind="aggregate", href=None, sections=[]),
     # A filed post's destination is its correspondent's own page, which is
     # same-origin - the one href that is not an outbound link.
     "filed": lambda: _card(kind="filed", href=FILED_HREF, sections=[]),
@@ -109,13 +117,16 @@ def test_every_kind_has_a_fixture():
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_a_post_carries_a_body_exactly_when_it_renders_itself(kind):
-    """The Python-side reading of `ck_posts_body_iff_self_rendering`. The database
-    is what enforces it; this is what stops a fixture, and by extension the kind's
-    producer, from being written against a shape the database would reject."""
+def test_a_post_carries_a_body_exactly_when_it_renders_its_sections(kind):
+    """The Python-side reading of `ck_posts_offsite_has_no_body`, and the half of
+    the old iff that only `POST_KINDS` can state: a kind that renders its sections
+    has some, a kind that renders its items or links out has none. This is what
+    stops a fixture, and by extension the kind's producer, from being written
+    against a shape the database would reject."""
     post = BUILDERS[kind]()
-    assert (post.href is None) == bool(post.sections)
-    assert (post.href is None) is POST_KINDS[kind].renders_itself
+    renders = POST_KINDS[kind].renders
+    assert bool(post.sections) is (renders == "sections")
+    assert (post.href is None) is (renders is not None)
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -133,17 +144,6 @@ def test_an_unregistered_kind_cannot_be_assigned():
     tenth kind reaches the database with nobody having said where it points."""
     with pytest.raises(ValueError, match="unknown post kind"):
         Post(kind="lunch")
-
-
-def test_the_primary_item_key_orders_by_publish_date_then_id():
-    early = _item(id=9, published_at=datetime(2026, 7, 1, tzinfo=UTC))
-    late = _item(id=2, published_at=datetime(2026, 7, 2, tzinfo=UTC))
-    assert primary_item_key(early) < primary_item_key(late)
-    # Same instant: the lower id leads, so the ordering is total.
-    tie = _item(id=3, published_at=early.published_at)
-    assert primary_item_key(tie) < primary_item_key(_item(id=4, published_at=early.published_at))
-    # No publish date sorts last, matching `NULLS LAST` in PRIMARY_ITEM_ORDER.
-    assert primary_item_key(late) < primary_item_key(_item(id=1, published_at=None))
 
 
 # --- /post/{id} -----------------------------------------------------------
@@ -172,7 +172,7 @@ def _session_returning(post):
     return lambda: _Session()
 
 
-@pytest.mark.parametrize("kind", [k for k in KINDS if not POST_KINDS[k].renders_itself])
+@pytest.mark.parametrize("kind", [k for k in KINDS if POST_KINDS[k].renders is None])
 async def test_post_view_redirects_a_stored_href(kind, monkeypatch):
     post = BUILDERS[kind]()
     monkeypatch.setattr(web_app, "SessionLocal", _session_returning(post))
@@ -181,7 +181,7 @@ async def test_post_view_redirects_a_stored_href(kind, monkeypatch):
     assert response.headers["location"] == post.href
 
 
-@pytest.mark.parametrize("kind", [k for k in KINDS if not POST_KINDS[k].renders_itself])
+@pytest.mark.parametrize("kind", [k for k in KINDS if POST_KINDS[k].renders is None])
 async def test_a_boosted_click_gets_hx_redirect_instead(kind, monkeypatch):
     """htmx turns a boosted click into a fetch, and a fetch that follows a
     cross-origin redirect dies on CORS with nothing shown. The header makes htmx

@@ -1,4 +1,5 @@
-"""LLM processing pipeline (spec §7): embed -> cluster -> triage -> write -> qa.
+"""LLM processing pipeline (spec §7): embed -> cluster -> triage -> categorize ->
+check -> write -> qa -> summarize.
 
 Stages are plain async functions wrapped in procrastinate tasks, so the nightly
 orchestrator calls them in role-batched order (all fast-model work, then all
@@ -9,7 +10,6 @@ deferrable for testing.
 import json
 import logging
 import math
-import re
 import time
 import uuid
 from collections.abc import Sequence
@@ -19,6 +19,7 @@ from pathlib import Path
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .. import categories, rules
 from ..config import settings
 from ..db import SessionLocal
 from ..llm import LLMError, LLMUnavailable, gateway
@@ -28,10 +29,12 @@ from ..llm.observe import llm_context
 from ..llm.prompts import (
     AGGREGATE_SUMMARY_SYSTEM,
     ARTICLE_SUMMARY_SYSTEM,
+    CATEGORIZE_SYSTEM,
     TRIAGE_SYSTEM,
 )
-from ..llm.schemas import CardSummary, TriageResult
+from ..llm.schemas import CardSummary, CategoryResult, TriageResult
 from ..models import (
+    CHECK_KEPT,
     PRIMARY_ITEM_ORDER,
     LlmCall,
     PipelineRun,
@@ -40,28 +43,22 @@ from ..models import (
     PostSummary,
     SourceItem,
     Story,
-    primary_item_key,
+    item_text,
 )
 from ..recommend import profile, scorers, scoring, topics
 from ..tts import build_script, default_voice_id, get_voice, script_hash, synthesize_to_file
 from ..tts.store import upsert_post_audio as _upsert_post_audio
 from . import pending
 from .app import app
+from .check import check_stories
 from .control import pause_requested, unload_unless_interactive
 from .qa import qa_posts
 
 log = logging.getLogger("episteme.pipeline")
 
-_TAG_RE = re.compile(r"<[^>]+>")
-
-
-def _plain_text(item: SourceItem) -> str:
-    """The item's text: the extracted page or the feed's summary, whichever says
-    more. A page that renders its body in script extracts to its title alone, and
-    preferring any extraction hid a whole feed summary behind it (Ekot, 0063)."""
-    extracted = item.extracted_text or ""
-    summary = _TAG_RE.sub(" ", item.raw_content) if item.raw_content else ""
-    return extracted if len(extracted) >= len(summary.strip()) else summary
+# The same text the post page inlines (0066), so a stage never reads something
+# the reader is not shown.
+_plain_text = item_text
 
 
 def _item_time(item: SourceItem) -> datetime:
@@ -120,45 +117,6 @@ async def embed_new_items(session: AsyncSession, limit: int | None = None) -> in
 # --- Stage 2: cluster ------------------------------------------------------------
 
 
-async def _rehome_aggregate_card(session: AsyncSession, story: Story, item: SourceItem) -> None:
-    """Keep a published aggregate card pointed at its primary item (0047).
-
-    The nearest-story match below has no filter on story status, so a story that
-    already published a card keeps absorbing items for the rest of its window. An
-    arriving item that sorts AHEAD of the current primary changes the card's
-    title, source name and snippet — those re-render from `story.items` — and its
-    destination, which is stored and would go quietly stale instead.
-
-    Measured at 0 occurrences across 473 aggregate posts: nine clusters grew after
-    their post existed and none of them changed primary, because items are
-    clustered oldest-published first. This is insurance against a lagging feed, a
-    source added mid-window or a backfill, not a fix for an observed bug.
-
-    Called before `item.story_id` is set, so the primary it reads is still the
-    story's current one.
-    """
-    post = (
-        (
-            await session.execute(
-                select(Post).where(
-                    Post.story_id == story.id,
-                    Post.kind == "aggregate",
-                    Post.status == "published",
-                )
-            )
-        )
-        .scalars()
-        .first()
-    )
-    if post is None:
-        return
-    current = await _primary_item(session, story.id)
-    if current is not None and primary_item_key(current) <= primary_item_key(item):
-        return
-    log.info("Story %d: item %d takes the aggregate card's lead", story.id, item.id)
-    post.href = item.url
-
-
 async def cluster_items(session: AsyncSession, limit: int | None = None) -> int:
     # No pause check: pure DB work, done in seconds — nothing worth interrupting.
     query = pending.cluster_pending().order_by(
@@ -189,7 +147,6 @@ async def cluster_items(session: AsyncSession, limit: int | None = None) -> int:
             story.item_count += 1
             story.last_item_at = max(story.last_item_at, _item_time(item))
             story.first_item_at = min(story.first_item_at, _item_time(item))
-            await _rehome_aggregate_card(session, story, item)
         else:
             story = Story(
                 centroid=list(item.embedding),
@@ -228,6 +185,16 @@ async def triage_stories(
             query = query.limit(limit)
     stories = (await session.execute(query)).scalars().all()
     reader = profile.describe(await profile.load(session), labels=await topics.slug_labels(session))
+    # The reader's rules and the category list, filled once per run: the rules are
+    # numbered by row id, so the `broken_rule` a skip names is checked against
+    # exactly the list this prompt showed (0066).
+    enabled_rules = await rules.enabled(session)
+    rule_ids = {rule.id for rule in enabled_rules}
+    system = fill(
+        TRIAGE_SYSTEM,
+        rules=rules.numbered(enabled_rules),
+        categories=categories.prompt_list(),
+    )
     triaged = 0
     for story in stories:
         if await pause_requested(session):
@@ -240,7 +207,7 @@ async def triage_stories(
             prompt += f"\n\nThe reader:\n{reader}"
         try:
             with llm_context(stage="triage", story_id=story.id):
-                result = await gateway.complete_json("fast", TRIAGE_SYSTEM, prompt, TriageResult)
+                result = await gateway.complete_json("fast", system, prompt, TriageResult)
         except LLMUnavailable:
             raise
         except LLMError as exc:
@@ -255,21 +222,80 @@ async def triage_stories(
         # consolidating its wording is this call's job, not the prompt's.
         story.topics = await topics.resolve(session, result.topics, review=True)
         story.rank_score = result.quality_score
+        story.category = result.category
+        story.broken_rule_id = (
+            result.broken_rule
+            if result.decision == "skip" and result.broken_rule in rule_ids
+            else None
+        )
         story.status = {
             "write": "triaged",
             "aggregate": "aggregated",
             "skip": "skipped",
         }[result.decision]
-        # The verdict decides whether feed content exists: an aggregate verdict
-        # mints the story's card post; a (re-triage) skip retires it. A write
-        # verdict leaves any existing card up until the article supersedes it.
-        if result.decision == "aggregate":
-            await ensure_aggregate_post(session, story)
-        elif result.decision == "skip":
+        # Triage no longer mints the card: the check does, for a story it keeps
+        # (0066), so nothing unchecked reaches the feed. A (re-triage) skip still
+        # retires the card. A story re-triaged under a kept verdict that still
+        # covers its cluster gets its card back here, since nothing re-checks it.
+        if result.decision == "skip":
             await _retire_aggregate_post(session, story.id)
+        elif _check_still_holds(story):
+            await ensure_aggregate_post(session, story)
         await session.commit()
         triaged += 1
     return triaged
+
+
+def _check_still_holds(story: Story) -> bool:
+    return (
+        story.check_verdict in CHECK_KEPT
+        and story.checked_at is not None
+        and (story.last_item_at is None or story.checked_at >= story.last_item_at)
+    )
+
+
+async def categorize_stories(
+    session: AsyncSession, limit: int | None = None, story_id: int | None = None
+) -> int:
+    """File the stories the feed carried before categories existed (0066).
+
+    Triage files every story it judges, so in the steady state this has nothing
+    to do. It is the backfill, one fast call per story over the headline and the
+    opening text, and cheap enough to stay in the nightly run rather than be a
+    one-off script that has to be remembered."""
+    if story_id is not None:
+        query = select(Story.id).where(Story.id == story_id)
+    else:
+        query = pending.categorize_pending().with_only_columns(Story.id)
+        query = query.order_by(Story.last_item_at.desc().nulls_last())
+        if limit is not None:
+            query = query.limit(limit)
+    story_ids = list((await session.execute(query)).scalars())
+    system = fill(CATEGORIZE_SYSTEM, categories=categories.prompt_list())
+    filed = 0
+    for sid in story_ids:
+        if await pause_requested(session):
+            log.info("categorize stage pausing after %d stories", filed)
+            break
+        story = await session.get(Story, sid)
+        items = await _story_items(session, story) if story is not None else []
+        if not items:
+            continue
+        prompt = "\n\n---\n\n".join(
+            f"[{item.source.name}] {item.title}\n{_plain_text(item)[:1500]}" for item in items[:3]
+        )
+        try:
+            with llm_context(stage="categorize", story_id=sid):
+                result = await gateway.complete_json("fast", system, prompt, CategoryResult)
+        except LLMUnavailable:
+            raise
+        except LLMError as exc:
+            log.warning("Categorize failed for story %d: %s", sid, exc)
+            continue
+        story.category = result.category
+        await session.commit()
+        filed += 1
+    return filed
 
 
 # --- Stage 4: write --------------------------------------------------------------
@@ -522,11 +548,9 @@ async def ensure_aggregate_post(session: AsyncSession, story: Story) -> None:
     published post, so a card never coexists with a live article (at most one
     published post per story).
 
-    `href` is the primary item's URL (0047): the card and /post/{id} both go
-    straight to the source instead of to a page that relists the cluster. A story
-    with no items gets no post at all — it would have nowhere to point, and the
-    body-iff-self-rendering CHECK would reject the row rather than let a dead card
-    exist.
+    No `href`: the post renders its items' stored text at /post/{id} (0066).
+    A story with no items gets no post at all, since there would be nothing to
+    show on either the card or the page.
     """
     published = (
         await session.execute(
@@ -539,7 +563,7 @@ async def ensure_aggregate_post(session: AsyncSession, story: Story) -> None:
     if primary is None:
         log.warning("Story %d has no items; no aggregate card to make", story.id)
         return
-    session.add(Post(story_id=story.id, kind="aggregate", href=primary.url))
+    session.add(Post(story_id=story.id, kind="aggregate"))
 
 
 async def _retire_aggregate_post(session: AsyncSession, story_id: int) -> None:
@@ -1262,11 +1286,16 @@ async def run_pipeline() -> None:
                 ("embed", embed_new_items),
                 ("cluster", cluster_items),
                 ("triage", triage_stories),
+                ("categorize", categorize_stories),  # still `fast`; empty once backfilled
+                # The first `main` stage, and before the writer so no article is
+                # written about a claim the check drops. Its kept verdicts mint the
+                # aggregate cards the feed shows (0066).
+                ("check", check_stories),
                 ("write", write_posts),
                 ("qa", qa_posts),  # stays on `main`, so no model swap after write
                 # Back on `fast`, and deliberately after qa rather than beside
                 # triage: an article's card is written from the body QA leaves
-                # behind. An aggregate card minted at triage therefore waits out
+                # behind. An aggregate card minted by the check therefore waits out
                 # the write stage, which costs it nothing - the feed will not show
                 # a post that has no summary yet, so the card simply arrives when
                 # it is finished instead of arriving empty (0050).
@@ -1333,6 +1362,8 @@ STAGE_RUNNERS = {
     "embed": embed_new_items,
     "cluster": cluster_items,
     "triage": triage_stories,
+    "categorize": categorize_stories,
+    "check": check_stories,
     "write": write_posts,
     "qa": qa_posts,
     "summarize": summarize_posts,
@@ -1343,6 +1374,8 @@ STAGE_PARAMS: dict[str, frozenset[str]] = {
     "embed": frozenset({"limit"}),
     "cluster": frozenset({"limit"}),
     "triage": frozenset({"limit", "story_id"}),
+    "categorize": frozenset({"limit", "story_id"}),
+    "check": frozenset({"limit", "story_id"}),
     "write": frozenset({"limit", "story_id"}),
     "qa": frozenset({"limit", "post_id"}),
     "summarize": frozenset({"limit", "post_id"}),

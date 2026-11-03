@@ -59,7 +59,7 @@ class ScriptedGateway:
         self.draft_turns = 0
 
     async def chat_messages(
-        self, role, messages, tools=None, response_schema=None, temperature=0.3
+        self, role, messages, tools=None, response_schema=None, temperature=0.3, timeout=None
     ):
         assert role == "main"  # the writer loop runs on the main model
         if response_schema is not None:
@@ -224,7 +224,7 @@ async def test_stuck_budget_loop_forces_draft(monkeypatch):
         tool_turns = 0
 
         async def chat_messages(
-            self, role, messages, tools=None, response_schema=None, temperature=0.3
+            self, role, messages, tools=None, response_schema=None, temperature=0.3, timeout=None
         ):
             if response_schema is not None:
                 return _assistant_final(json.dumps(_DRAFT))
@@ -281,7 +281,7 @@ async def test_loop_stops_at_max_steps(monkeypatch):
         tool_turns = 0
 
         async def chat_messages(
-            self, role, messages, tools=None, response_schema=None, temperature=0.3
+            self, role, messages, tools=None, response_schema=None, temperature=0.3, timeout=None
         ):
             if response_schema is not None:
                 return _assistant_final(json.dumps(_DRAFT))
@@ -455,3 +455,92 @@ async def test_on_tool_is_told_before_the_tool_runs():
     harness.on_tool = on_tool
     await agent.run_tool_loop(harness, [], turn=turn)
     assert events == ["announced look a", "ran"]
+
+
+# --- the wall clock bounds a turn, not only the gap between turns ----------------
+
+
+class _Clock:
+    """`agent.time`, advanced by hand: a turn that "takes" 40 s does so instantly."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def monotonic(self):
+        return self.now
+
+
+class _SlowGateway:
+    """Each tool turn takes `seconds` on the clock. One that ends past `timeout`
+    raises the way the gateway does on a read timeout."""
+
+    def __init__(self, clock, seconds, error=None):
+        self.clock, self.seconds, self.error = clock, seconds, error
+        self.timeouts: list[float] = []
+
+    async def chat_messages(
+        self, role, messages, tools=None, response_schema=None, temperature=0.3, timeout=None
+    ):
+        self.timeouts.append(timeout)
+        self.clock.now += min(self.seconds, timeout)
+        if self.seconds >= timeout:
+            raise self.error or agent.LLMError("ReadTimeout: ")
+        return _assistant_toolcall("look", '{"q": "a"}', f"c{len(self.timeouts)}")
+
+
+def _looking_harness() -> Harness:
+    async def look(ctx, args):
+        return "found"
+
+    return _harness(
+        Tool(name="look", schema=function("look", "d", {}, []), handler=look), max_steps=10
+    )
+
+
+async def test_each_turn_is_given_what_is_left_of_the_wall_clock(monkeypatch):
+    """MEASURED 2026-11-03: one tool turn of the check generated until the
+    gateway's 600 s timeout inside a 180 s budget, because the loop read the
+    clock only between turns."""
+    clock = _Clock()
+    gw = _SlowGateway(clock, seconds=12)
+    monkeypatch.setattr(agent, "time", clock)
+    monkeypatch.setattr(agent, "gateway", gw)
+    assert await agent.run_tool_loop(_looking_harness(), []) == ""
+    assert gw.timeouts[:3] == [30, 18, 6]
+    assert clock.now == 1030  # the third turn was cut at the budget, not at 600 s
+
+
+async def test_a_turn_cut_off_by_the_budget_still_leaves_the_closing_turn(monkeypatch):
+    """A spent budget ends the research and the stage still gets its verdict, as
+    when the budget runs out between turns."""
+    clock = _Clock()
+    monkeypatch.setattr(agent, "time", clock)
+    monkeypatch.setattr(agent, "gateway", _SlowGateway(clock, seconds=40))
+    messages = [{"role": "user", "content": "go"}]
+    assert await agent.run_tool_loop(_looking_harness(), messages) == ""
+    assert messages == [{"role": "user", "content": "go"}]
+
+
+async def test_a_failure_inside_the_budget_is_still_a_failure(monkeypatch):
+    clock = _Clock()
+    gw = _SlowGateway(clock, seconds=40)
+
+    async def broken(*_a, **_kw):
+        raise agent.LLMError("500 from the server")
+
+    gw.chat_messages = broken
+    monkeypatch.setattr(agent, "time", clock)
+    monkeypatch.setattr(agent, "gateway", gw)
+    with pytest.raises(agent.LLMError, match="500"):
+        await agent.run_tool_loop(_looking_harness(), [])
+
+
+async def test_a_closed_port_raises_even_after_the_budget(monkeypatch):
+    """No stage loop may swallow `LLMUnavailable` (0055), and the loop is no
+    exception because the clock happens to have run out."""
+    clock = _Clock()
+    gone = agent.LLMUnavailable("connect failed")
+    monkeypatch.setattr(agent, "time", clock)
+    monkeypatch.setattr(agent, "gateway", _SlowGateway(clock, seconds=40, error=gone))
+    with pytest.raises(agent.LLMUnavailable):
+        await agent.run_tool_loop(_looking_harness(), [])

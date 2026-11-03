@@ -34,6 +34,7 @@
     <div class="card-body">
       <div class="card-meta">
         <span class="card-kind card-kind--aggregate">{{ ico.icon("aggregate") }} Aggregated</span>
+        {% include "_card_category.html" %}
         <span class="source-name">{{ card.source_name }}</span>
         {% if card.more_items %}
         <span class="muted">+{{ card.more_items }} more</span>
@@ -44,11 +45,11 @@
       <h2 class="card-title">{{ card.title }}</h2>
       {# The card's own text, written by the `summarize` stage from the whole
          cluster (0050) - never the item's raw feed blurb, which was a mid-word
-         slice of whatever the outlet put in its RSS body. This card links
-         straight out, so this paragraph is everything the reader gets from
-         Episteme about the story, and the expand control is the only place the
-         clamped tail of it can be read at all. #}
+         slice of whatever the outlet put in its RSS body. The card opens the
+         outlets' own text inlined (0066), so this paragraph is what the reader
+         decides on, not the whole of what they get. #}
       {% include "_card_summary.html" %}
+      {% include "_card_check.html" %}
       {% if card.topics %}
       <div class="topic-chips">
         {% for topic in card.topics %}<span class="chip">{{ topic }}</span>{% endfor %}
@@ -115,6 +116,7 @@
     <div class="card-body">
       <div class="card-meta">
         <span class="card-kind card-kind--article">{{ ico.icon("article") }} Article</span>
+        {% include "_card_category.html" %}
         <span class="byline">Episteme</span>
         <span class="muted">{{ ico.icon("clock") }} {{ card.reading_time_minutes }} min · {{ card.difficulty }}</span>
         <time>{{ card.at | dt }}</time>
@@ -126,6 +128,7 @@
          has room for as a backstop (0052). A `truncate()` filter cut it mid-word
          before, which guaranteed the one thing the card exists to avoid. #}
       {% include "_card_summary.html" %}
+      {% include "_card_check.html" %}
       {% if card.topics %}
       <div class="topic-chips">
         {% for topic in card.topics %}<span class="chip">{{ topic }}</span>{% endfor %}
@@ -137,13 +140,17 @@
 {% endif %}
 {% else %}
 {% if first_page %}
+{% if category %}
+<p class="empty-state">Nothing filed under {{ category_label }} yet.</p>
+{% else %}
 <p class="empty-state">No posts yet - the pipeline will fill this stream on its next run.</p>
+{% endif %}
 {% endif %}
 {% endfor %}
 
 {% if has_more and next_cursor %}
 <div class="load-sentinel"
-     hx-get="/partials/feed?cursor_at={{ next_cursor.at | urlencode }}&cursor_id={{ next_cursor.id }}"
+     hx-get="/partials/feed?cursor_at={{ next_cursor.at | urlencode }}&cursor_id={{ next_cursor.id }}{% if category %}&category={{ category | urlencode }}{% endif %}"
      hx-trigger="revealed"
      hx-target="this"
      hx-swap="outerHTML">

@@ -33,7 +33,7 @@ from pydantic import BaseModel, ValidationError
 
 from ..config import settings
 from . import gateway
-from .gateway import LLMUnavailable, Role
+from .gateway import LLMError, LLMUnavailable, Role
 from .harness import Closing, Harness, build, fill
 from .observe import llm_conversation
 from .prompts import WRITER_AGENT_SYSTEM, WRITER_MAY_DEMOTE, WRITER_MUST_WRITE
@@ -182,7 +182,12 @@ async def run_tool_loop(
     model's closing free text (empty when it stopped on a terminal tool).
 
     Three independent ways out, all bounded: a tool the registry marks `terminal`,
-    `harness.max_steps` turns, or `harness.wall_clock_seconds`. `harness.on_idle`
+    `harness.max_steps` turns, or `harness.wall_clock_seconds`. The wall clock
+    bounds each call as well as the gap between calls: a turn is given what is
+    left of it as its timeout, and a turn that outlasts it ends the loop like a
+    spent budget does. Nothing caps a generation's length, so on 2026-11-03 one
+    tool turn of the check generated for the gateway's whole 600 s inside a 180 s
+    budget, and the story failed rather than getting its verdict. `harness.on_idle`
     is consulted when the model answers with no tool calls at all - a string
     nudges it and continues, None accepts the answer and stops. The caller is
     expected to do something unconditional afterwards (`harness.closing`), so a
@@ -209,7 +214,17 @@ async def run_tool_loop(
         if turn is not None:
             message = await turn(messages, schemas)
         else:
-            message = await gateway.chat_messages(harness.role, messages, tools=schemas)
+            try:
+                message = await gateway.chat_messages(
+                    harness.role, messages, tools=schemas, timeout=deadline - time.monotonic()
+                )
+            except LLMUnavailable:
+                raise
+            except LLMError:
+                if time.monotonic() < deadline:
+                    raise
+                log.info("%s: a turn outlasted the wall-clock budget", harness.name)
+                break
         messages.append(message)
         tool_calls = message.get("tool_calls") or []
         if not tool_calls:

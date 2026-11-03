@@ -458,12 +458,14 @@ class LLMGateway:
         tools: list[dict] | None = None,
         response_schema: dict | None = None,
         temperature: float = 0.3,
+        timeout: float | None = None,
     ) -> dict:
         """Lower-level chat over a full message list, optionally with tools and/or a
         grammar-constraining response schema. Returns the raw assistant message dict
         (may carry `tool_calls`). Used by the writer's agentic loop (the schema turn
         produces the final draft inside the same conversation); `chat`/`complete_json`
-        remain the path for single-shot calls."""
+        remain the path for single-shot calls. `timeout` replaces
+        `llm_timeout_seconds` for this one call; a timeout raises `LLMError`."""
         if response_schema is not None:
             response_schema = grammar_safe(response_schema)
         payload: dict = {
@@ -482,13 +484,14 @@ class LLMGateway:
                 "json_schema": {"name": "response", "strict": True, "schema": response_schema},
             }
         client = self.client_for(role)
+        limit = httpx.USE_CLIENT_DEFAULT if timeout is None else timeout
         start = time.monotonic()
         try:
-            response = await client.post("/chat/completions", json=payload)
+            response = await client.post("/chat/completions", json=payload, timeout=limit)
             if response.status_code == 400 and response_schema is not None:
                 # Older llama.cpp builds use the pre-OpenAI "json_object" + schema form.
                 payload["response_format"] = {"type": "json_object", "schema": response_schema}
-                response = await client.post("/chat/completions", json=payload)
+                response = await client.post("/chat/completions", json=payload, timeout=limit)
             response.raise_for_status()
             # Inside the guard for the same reason as `chat` above.
             data = response.json()

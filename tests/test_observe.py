@@ -118,7 +118,7 @@ async def test_gateway_records_each_call_including_retries(monkeypatch):
         return httpx.Response(
             200,
             json=_completion(
-                '{"decision": "skip", "quality_score": 1.0, "topics": ["x"], "reason": "r"}'
+                '{"decision": "skip", "quality_score": 1.0, "topics": ["x"], "category": "world", "broken_rule": null, "reason": "r"}'
             ),
         )
 

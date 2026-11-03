@@ -13,6 +13,7 @@ from sqlalchemy.orm import joinedload, selectinload
 from starlette.types import Scope
 from starlette_compress import CompressMiddleware
 
+from .. import categories
 from ..config import settings
 from ..db import SessionLocal
 from ..models import POST_KINDS, Correspondent, Post, SourceItem, Story
@@ -22,7 +23,7 @@ from .admin import _group_calls
 from .admin import router as admin_router
 from .api import api_post_llm_calls, api_story
 from .api import router as api_router
-from . import cards
+from . import cards, pages
 from .bench import router as bench_router
 from .chat import router as chat_router
 from .correspondents import router as correspondents_router
@@ -248,7 +249,55 @@ def _visible_now():
     )
 
 
-async def _feed_page(session, cursor: tuple[float, int] | None = None) -> dict:
+def _category_filter(category: str):
+    """A leaf is its own stories; a section is its own and every sub-section's
+    (0066), the way Google News' section page holds its whole stream."""
+    if "/" in category:
+        return Story.category == category
+    return or_(Story.category == category, Story.category.like(f"{category}/%"))
+
+
+def _category_nav(category: str | None) -> dict:
+    """The section bar above the feed: every section, and under a chosen one its
+    sub-sections. Hrefs are built here so the template only lays them out."""
+    current = categories.section_of(category) if category else None
+    # `active` lights the section the page is in; `current` (aria-current) marks
+    # only the link that IS this page, which under a sub-section is the sub's.
+    sections = [
+        {
+            "label": section.label,
+            "href": f"/category/{section.slug}",
+            "active": section.slug == current,
+            "current": section.slug == category,
+        }
+        for section in categories.SECTIONS
+    ]
+    subs = []
+    section = next((sec for sec in categories.SECTIONS if sec.slug == current), None)
+    if section is not None and section.subs:
+        subs = [
+            {
+                "label": f"All {section.label}",
+                "href": f"/category/{section.slug}",
+                "active": category == section.slug,
+                "current": category == section.slug,
+            },
+            *(
+                {
+                    "label": label,
+                    "href": f"/category/{section.slug}/{slug}",
+                    "active": category == f"{section.slug}/{slug}",
+                    "current": category == f"{section.slug}/{slug}",
+                }
+                for slug, label in section.subs
+            ),
+        ]
+    return {"all_active": category is None, "sections": sections, "subs": subs}
+
+
+async def _feed_page(
+    session, cursor: tuple[float, int] | None = None, category: str | None = None
+) -> dict:
     """Unified vertical stream (spec §8): one column of every published post —
     generated `article` posts and identity-only `aggregate` cluster cards
     interleaved as equal units, ranked by interest affinity decayed by age
@@ -265,7 +314,10 @@ async def _feed_page(session, cursor: tuple[float, int] | None = None) -> dict:
     against a fixed epoch precisely so that cursor keeps its meaning: rank is a
     pure function of the row, so nothing drifts across the cursor as time passes.
     Only new feedback can reorder rows mid-scroll, and that is the reader's own
-    deliberate act."""
+    deliberate act.
+
+    `category` narrows the stream to one section or sub-section (0066), and is
+    validated by the caller against `categories.LEAVES`."""
     size = settings.feed_page_size
     # `_feed_sort_at` is this expression in Python; `test_scoring` pins them
     # together, because a cursor minted from one is compared against the other.
@@ -297,6 +349,7 @@ async def _feed_page(session, cursor: tuple[float, int] | None = None) -> dict:
             Post.status == "published",
             *_visible_now(),
             *blocks.filters(profile_state, Post.story_id, text_columns=(Post.title, Post.summary)),
+            *([_category_filter(category)] if category else []),
         )
         .order_by(rank.desc(), Post.id.desc())
         .limit(size + 1)
@@ -317,6 +370,8 @@ async def _feed_page(session, cursor: tuple[float, int] | None = None) -> dict:
         "has_more": has_more,
         "next_cursor": next_cursor,
         "first_page": cursor is None,
+        "category": category,
+        "category_label": categories.label(category) if category else None,
         # One pass for the whole page's controls, not one per card — the buttons
         # and topic chips render in whatever state the reader left them
         # (web.feedback.feed_context).
@@ -421,6 +476,7 @@ def _feed_etag(page: dict, block: str | None) -> str:
     one tag over two different bodies (see `fragment_block`)."""
     sig = [
         ("frag", block),
+        ("category", page.get("category")),
         *_feed_cards_sig(page["cards"]),
         _pagination_sig(page),
         ("fb", _feedback_sig(page)),
@@ -438,6 +494,7 @@ def _feed_partial_etag(page: dict) -> str:
     304 and re-scrolls within the freshness window are pure cache hits."""
     return _weak_etag(
         [
+            ("category", page.get("category")),
             *_feed_cards_sig(page["cards"]),
             _pagination_sig(page),
             ("fb", _feedback_sig(page)),
@@ -522,14 +579,35 @@ def _apply_validators(response: Response, etag: str, vary: str | None = _HTML_VA
     return response
 
 
+def _valid_category(category: str | None) -> str | None:
+    if category is None or category == "":
+        return None
+    if not categories.is_leaf(category):
+        raise HTTPException(status_code=404, detail=f"No category {category!r}")
+    return category
+
+
 @app.get("/", response_class=HTMLResponse)
 async def feed(request: Request):
+    return await _feed_response(request, None)
+
+
+# One feed per section (0066). A path rather than a query string, so the section
+# is a page of its own in history, and `:path` because a sub-section's slug holds
+# a slash (`technology/ai`).
+@app.get("/category/{category:path}", response_class=HTMLResponse)
+async def category_feed(request: Request, category: str):
+    return await _feed_response(request, _valid_category(category.strip("/")))
+
+
+async def _feed_response(request: Request, category: str | None):
     async with SessionLocal() as session:
-        page = await _feed_page(session)
+        page = await _feed_page(session, category=category)
         # Before the pipeline has produced anything, fall back to raw items so
-        # the feed is useful from day one.
+        # the feed is useful from day one. Not on a section page: an empty
+        # section is a section with nothing filed in it, and says so.
         fallback = None
-        if not page["cards"]:
+        if not page["cards"] and category is None:
             fallback = await _items_page(session)
 
     # Conditional GET for the composed feed — for BOTH representations (full document
@@ -549,22 +627,30 @@ async def feed(request: Request):
         request,
         "feed.html",
         # Spread, so `_feed.html` reads the same names here and in the partial.
-        {**page, "fallback": fallback},
+        {**page, "fallback": fallback, "category_nav": _category_nav(category)},
     )
     return _apply_validators(response, etag) if etag else response
 
 
 def _post_page_etag(
-    post: Post, voices, default_voice, tts_configured, block: str | None, feedback_ctx: dict
+    post: Post,
+    title: str | None,
+    sections: list[dict],
+    filing: tuple,
+    voices,
+    default_voice,
+    tts_configured,
+    block: str | None,
+    feedback_ctx: dict,
 ) -> str:
     """A weak validator for a post's page, covering everything the render reads.
 
     Only a self-rendering post gets this far (0047): one that stores an href
-    redirects before the page is built, so the aggregate's story-items hash this
-    used to carry is gone with the branch that rendered it. What is left is the
-    post's own columns — a QA revision mutates `sections`/`quality_score` in place
-    (hashed here, so it re-validates), while a rewrite mints a new post id / URL —
-    plus the narration controls (voice catalog + default + tts-configured).
+    redirects before the page is built. The title and sections are the ones
+    `web/pages.py` derived, which for an aggregate come from its story's items
+    (0066), so an item joining the cluster moves the validator as a QA revision
+    of an article's `sections` does. Plus the post's own columns and the
+    narration controls (voice catalog + default + tts-configured).
 
     `block` is what `templating.fragment_block` will render (the `content` block for
     a boosted navigation, None for the whole document), folded into the hash so two
@@ -576,12 +662,14 @@ def _post_page_etag(
         "status": post.status,
         "gen": post.generated_at.isoformat() if post.generated_at else None,
         "q": post.quality_score,
-        "title": post.title,
+        "title": title,
         "summary": post.summary,
         "difficulty": post.difficulty,
         "reading": post.reading_time_minutes,
         "topics": post.topics,
-        "sections": post.sections,
+        "sections": sections,
+        # The verdict and the category, which live on the story (0066).
+        "filing": filing,
         "voices": [(v.id, v.label, v.enabled) for v in voices],
         "default_voice": default_voice,
         "tts": tts_configured,
@@ -606,11 +694,22 @@ def _post_page_etag(
 @app.get("/post/{post_id}", response_class=HTMLResponse)
 async def post_view(request: Request, post_id: int):
     async with SessionLocal() as session:
-        # No story eager-load: the article page reads none of it, and the only
-        # branch that did was the aggregate one the redirect below replaced.
         post = await session.get(Post, post_id)
         if post is None:
             raise HTTPException(status_code=404)
+        # An aggregate's page is its story's items (0066); an article reads none,
+        # but every kind that renders reads its story, below the redirect, for
+        # the verdict and the category.
+        items: list[SourceItem] = []
+        if POST_KINDS[post.kind].renders == "items":
+            story = (
+                await session.execute(
+                    select(Story)
+                    .options(selectinload(Story.items).joinedload(SourceItem.source))
+                    .where(Story.id == post.story_id)
+                )
+            ).scalar_one()
+            items = list(story.items)
         # A post that stores an href does not render (0047). /post/{id} is still
         # its identity, so search results, provenance and the assistant keep
         # linking here, and here resolves to wherever the content actually lives.
@@ -624,6 +723,8 @@ async def post_view(request: Request, post_id: int):
             if request.headers.get("HX-Request") == "true":
                 return Response(status_code=204, headers={"HX-Redirect": post.href})
             return RedirectResponse(post.href, status_code=302)
+        if POST_KINDS[post.kind].renders != "items":
+            story = await session.get(Story, post.story_id)
         # One query for the catalog; the default is derived from it (was a second
         # identical `default_voice_id` query — it calls `list_voices` internally).
         voices = await list_voices(session)
@@ -641,8 +742,15 @@ async def post_view(request: Request, post_id: int):
     # different representation. This is what makes in-app article
     # navigation and the hover-prefetch cacheable; continuous-mode `fetch("/post/N")`
     # (no HX headers) and hard refreshes also benefit.
+    page_title = pages.title(post, items)
+    page_sections = pages.sections(post, items)
+    check = cards.check_of(post.kind, story)
+    category, category_label = cards.category_of(story)
     etag = _post_page_etag(
         post,
+        page_title,
+        page_sections,
+        (check, category),
         voices,
         default_voice,
         tts_configured,
@@ -658,6 +766,13 @@ async def post_view(request: Request, post_id: int):
         "post.html",
         {
             "post": post,
+            "title": page_title,
+            "sections": page_sections,
+            "inlined": POST_KINDS[post.kind].renders == "items",
+            "outlets": list(dict.fromkeys(item.source.name for item in items)),
+            "check": check,
+            "category": category,
+            "category_label": category_label,
             "voices": voices,
             "default_voice": default_voice,
             "tts_configured": tts_configured,
@@ -748,9 +863,13 @@ async def feed_partial(
     request: Request,
     cursor_at: str | None = None,
     cursor_id: int | None = None,
+    category: str | None = None,
 ):
+    category = _valid_category(category)
     async with SessionLocal() as session:
-        context = await _feed_page(session, cursor=_feed_cursor(cursor_at, cursor_id))
+        context = await _feed_page(
+            session, cursor=_feed_cursor(cursor_at, cursor_id), category=category
+        )
     # Single representation (always the fragment, cursor-keyed) → no Vary: HX-Request.
     # The ETag makes a re-fetched deep page a cheap 304; the short max-age lets a
     # re-scroll within the window hit the cache with no network round trip at all.
@@ -785,9 +904,14 @@ def _card_feedback(context: dict) -> dict:
 # rather than the `/api` router because `_feed_page` lives here and api.py is
 # imported by this module. Same page, same cards, same cursor.
 @app.get("/api/feed")
-async def api_feed(cursor_at: str | None = None, cursor_id: int | None = None):
+async def api_feed(
+    cursor_at: str | None = None, cursor_id: int | None = None, category: str | None = None
+):
+    category = _valid_category(category)
     async with SessionLocal() as session:
-        page = await _feed_page(session, cursor=_feed_cursor(cursor_at, cursor_id))
+        page = await _feed_page(
+            session, cursor=_feed_cursor(cursor_at, cursor_id), category=category
+        )
     return {
         "cards": [
             {

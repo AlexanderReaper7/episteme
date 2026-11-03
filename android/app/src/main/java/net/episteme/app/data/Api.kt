@@ -33,14 +33,19 @@ class Api(baseUrl: String, val client: OkHttpClient) {
     /** An absolute URL for a server path such as a card's `/post/12`. */
     fun resolve(path: String): HttpUrl = base.resolve(path) ?: throw ApiError("Bad path $path")
 
-    suspend fun feed(cursor: Cursor?): FeedPage = get(
+    /** One page of the ranked feed, or of one section of it when [category] is
+     * a leaf slug from [categories] (0066). */
+    suspend fun feed(cursor: Cursor?, category: String? = null): FeedPage = get(
         url("api", "feed") {
             if (cursor != null) {
                 addQueryParameter("cursor_at", cursor.at)
                 addQueryParameter("cursor_id", cursor.id.toString())
             }
+            if (category != null) addQueryParameter("category", category)
         },
     )
+
+    suspend fun categories(): List<FeedSection> = get(url("api", "categories"))
 
     suspend fun post(postId: Long): Post = get(url("api", "posts", postId.toString()))
 

@@ -306,7 +306,7 @@ class ScriptedGateway:
         self.turns = 0
 
     async def chat_messages(
-        self, role, messages, tools=None, response_schema=None, temperature=0.3
+        self, role, messages, tools=None, response_schema=None, temperature=0.3, timeout=None
     ):
         self.turns += 1
         return self.script.pop(0) if self.script else {"role": "assistant", "content": "done"}

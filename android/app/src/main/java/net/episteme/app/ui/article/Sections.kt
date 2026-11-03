@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.mikepenz.markdown.m3.Markdown
+import com.mikepenz.markdown.m3.markdownTypography
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -108,7 +109,7 @@ fun sectionOf(json: Json, raw: JsonObject): Section {
 @Composable
 fun SectionView(section: Section, baseUrl: String, open: (String, String) -> Unit) {
     when (section) {
-        is Section.Prose -> Markdown(section.text)
+        is Section.Prose -> Markdown(section.text, typography = proseTypography())
         is Section.KeyPoints -> Boxed("Key points") {
             section.items.forEach { point ->
                 Row(Modifier.padding(top = 6.dp)) {
@@ -169,6 +170,16 @@ fun SectionView(section: Section, baseUrl: String, open: (String, String) -> Uni
             color = Palette.muted,
         )
     }
+}
+
+/** Prose headings on the article's own scale, under its `headlineSmall` title. The
+ *  renderer's defaults are display sizes, and every inlined item opens on a `##`
+ *  heading (0066), which rendered at three times the title. */
+@Composable
+private fun proseTypography() = with(MaterialTheme.typography) {
+    val heading = titleLarge.copy(fontWeight = FontWeight.SemiBold)
+    val sub = titleMedium.copy(fontWeight = FontWeight.SemiBold)
+    markdownTypography(h1 = heading, h2 = heading, h3 = sub, h4 = sub, h5 = sub, h6 = sub)
 }
 
 @Composable

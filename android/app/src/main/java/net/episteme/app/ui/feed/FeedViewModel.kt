@@ -11,8 +11,13 @@ import kotlinx.coroutines.launch
 import net.episteme.app.data.Api
 import net.episteme.app.data.Card
 import net.episteme.app.data.Cursor
+import net.episteme.app.data.FeedSection
 
 data class FeedState(
+    /** The section bar (0066), empty until `/api/categories` answers. */
+    val sections: List<FeedSection> = emptyList(),
+    /** The leaf slug the feed is narrowed to; null is the whole feed. */
+    val category: String? = null,
     val cards: List<Card> = emptyList(),
     val next: Cursor? = null,
     val endReached: Boolean = false,
@@ -28,9 +33,21 @@ class FeedViewModel(private val api: Api) : ViewModel() {
 
     init {
         load(reset = true)
+        viewModelScope.launch {
+            // The bar is navigation, not content: a feed that loads without it is
+            // still the feed, so a failure here leaves the bar out and says nothing.
+            runCatching { api.categories() }.onSuccess { sections -> _state.update { it.copy(sections = sections) } }
+        }
     }
 
     fun refresh() = load(reset = true)
+
+    /** Narrow the feed to one section or sub-section, or widen it back with null. */
+    fun select(category: String?) {
+        if (category == _state.value.category) return
+        _state.update { it.copy(category = category, cards = emptyList(), next = null, endReached = false, error = null) }
+        load(reset = true)
+    }
 
     fun loadMore() {
         val s = _state.value
@@ -43,7 +60,7 @@ class FeedViewModel(private val api: Api) : ViewModel() {
         loadJob = viewModelScope.launch {
             _state.update { it.copy(loading = true, refreshing = reset && it.cards.isNotEmpty(), error = null) }
             try {
-                val page = api.feed(if (reset) null else _state.value.next)
+                val page = api.feed(if (reset) null else _state.value.next, _state.value.category)
                 _state.update { s ->
                     // New feedback rescores posts, and a rescored post can move
                     // across the cursor and come back on a later page (web/app.py,

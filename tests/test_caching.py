@@ -41,10 +41,19 @@ _NO_FEEDBACK = {
 
 
 def _post_page_etag(
-    post, voices=_VOICES, default_voice="v1", tts_configured=True, block=None, feedback_ctx=None
+    post,
+    voices=_VOICES,
+    default_voice="v1",
+    tts_configured=True,
+    block=None,
+    feedback_ctx=None,
+    filing=(None, None),
 ):
     return _post_etag_impl(
         post,
+        post.title,
+        post.sections,
+        filing,
         voices,
         default_voice,
         tts_configured,
@@ -102,6 +111,10 @@ def _aggregate(items=None, **kw):
         topics=["astro"],
         last_item_at=datetime(2026, 7, 21, 8, 0),
         items=items,
+        category=None,
+        check_verdict=None,
+        check_note=None,
+        check_evidence=[],
     )
     base = dict(
         kind="aggregate",

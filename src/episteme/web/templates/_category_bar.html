@@ -1,0 +1,18 @@
+{# The feed's sections (0066): All, then each section, and under a chosen
+   section its sub-sections. Plain links, so a section is a page of its own in
+   history and the boosted swap replaces the bar with the feed it belongs to.
+   `web/app.py:_category_nav` builds the hrefs and says which is active. #}
+{% macro entry(link) -%}
+<li><a href="{{ link.href }}"{% if link.active %} class="is-active"{% endif %}{% if link.current %} aria-current="page"{% endif %}>{{ link.label }}</a></li>
+{%- endmacro %}
+<nav class="category-bar" aria-label="Sections">
+  <ul class="category-row">
+    {{ entry({"href": "/", "label": "All", "active": category_nav.all_active, "current": category_nav.all_active}) }}
+    {% for section in category_nav.sections %}{{ entry(section) }}{% endfor %}
+  </ul>
+  {% if category_nav.subs %}
+  <ul class="category-row category-row--subs">
+    {% for sub in category_nav.subs %}{{ entry(sub) }}{% endfor %}
+  </ul>
+  {% endif %}
+</nav>

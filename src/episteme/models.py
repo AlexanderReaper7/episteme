@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import html
+import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
-from typing import Any
+from datetime import datetime
+from typing import Any, Literal
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
@@ -93,19 +95,27 @@ class SourceItem(Base):
     story: Mapped[Story | None] = relationship(back_populates="items")
 
 
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def item_text(item: SourceItem) -> str:
+    """The item's text: the extracted page or the feed's summary, whichever says
+    more. A page that renders its body in script extracts to its title alone, and
+    preferring any extraction hid a whole feed summary behind it (Ekot, 0063).
+    Markdown since 0066, or plain paragraphs from a feed summary's HTML, its
+    entities decoded: stripping the tags alone left `&nbsp;` in 496 stored rss
+    summaries, shown as written on the app's inlined page (2026-11-03)."""
+    extracted = item.extracted_text or ""
+    summary = html.unescape(_TAG_RE.sub(" ", item.raw_content)) if item.raw_content else ""
+    return extracted if len(extracted) >= len(summary.strip()) else summary.strip()
+
+
 # The primary item of a story: earliest publish date, then lowest id (0047). It
-# supplies an aggregate card's title, source name, snippet AND destination, which
-# is why it is one definition rather than four call sites. `nulls_last` is what
+# supplies an aggregate's title, source name and snippet, and the item its page
+# leads with, which is why it is one definition rather than four call sites. `nulls_last` is what
 # Postgres already does for ASC, written out so the ordering stays total if an
 # item ever arrives without a publish date.
 PRIMARY_ITEM_ORDER = (SourceItem.published_at.asc().nulls_last(), SourceItem.id.asc())
-
-
-def primary_item_key(item: SourceItem) -> tuple[datetime, int]:
-    """`PRIMARY_ITEM_ORDER` evaluated in Python, for the one caller that compares
-    an item still being clustered against a story's current primary. The two have
-    to agree, so they are written next to each other."""
-    return (item.published_at or datetime.max.replace(tzinfo=UTC), item.id)
 
 
 class Story(Base):
@@ -136,6 +146,26 @@ class Story(Base):
     # for observability and to build the article's "further reading" section.
     research_notes: Mapped[Any | None] = mapped_column(JSONB)
     topics: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    # Where the story is filed in the feed's navigation (0066): one leaf of
+    # `categories.LEAVES`, chosen by triage, or by `categorize` for a story
+    # triaged before categories existed. NULL until one of them has run.
+    category: Mapped[str | None] = mapped_column(String(40), index=True)
+    # The fact check (0066, `worker/check.py`): one of `CHECK_VERDICTS`, NULL
+    # until checked. Whether the story is shown at all is read off it
+    # (`CHECK_KEPT`), so a dropped story needs no status of its own and a re-check
+    # after the cluster grows can bring it back.
+    check_verdict: Mapped[str | None] = mapped_column(String(20))
+    #: One or two sentences for the reader: what was checked and what was found.
+    check_note: Mapped[str | None] = mapped_column(Text)
+    #: [{url, title}] that the checker fetched AND cited, built from its fetch log
+    #: in code, never from the model's text (0007).
+    check_evidence: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    #: The reader's rule the story broke: triage's skip or the check's `rejected`
+    #: names it (0066). NULL when no rule dropped it.
+    broken_rule_id: Mapped[int | None] = mapped_column(
+        ForeignKey("editorial_rules.id", ondelete="SET NULL")
+    )
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     centroid: Mapped[Any | None] = mapped_column(Vector(EMBEDDING_DIM))
     item_count: Mapped[int] = mapped_column(default=0)
     first_item_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -152,6 +182,23 @@ class Story(Base):
     posts: Mapped[list[Post]] = relationship(back_populates="story")
 
 
+#: What the check may conclude (0066). `primary`: the story IS the primary source
+#: (a company's own release, a paper), checked to be authentic. `predates`: the
+#: story was published before the check existed and was never checked; shown
+#: without a verdict, and checked like any other if its cluster grows.
+CHECK_VERDICTS = (
+    "corroborated",
+    "primary",
+    "unverified",
+    "disputed",
+    "false",
+    "rejected",
+    "predates",
+)
+#: The verdicts a story stays in the feed with. `false` and `rejected` drop it.
+CHECK_KEPT = ("corroborated", "primary", "unverified", "disputed", "predates")
+
+
 @dataclass(frozen=True)
 class PostKind:
     """Everything a kind has to declare before a post of it can exist.
@@ -163,11 +210,13 @@ class PostKind:
     answering every question here.
     """
 
-    #: Renders itself at /post/{id} and carries `sections` (0047). False = it
-    #: stores an `href` and carries no body. The database enforces the invariant
-    #: itself, over `href` and `sections` rather than over `kind`
-    #: (ck_posts_body_iff_self_rendering); this is the producer-side decision.
-    renders_itself: bool
+    #: What /post/{id} shows (0047, 0066). "sections" = the post's own body, so
+    #: it carries `sections`; "items" = its story's stored items, inlined, so it
+    #: carries neither a body nor an href (`web/pages.py`); None = it stores an
+    #: `href` and the page redirects there. The database enforces the one part it
+    #: can see without joining, that a post with an href carries no body
+    #: (ck_posts_offsite_has_no_body); the rest is this producer-side decision.
+    renders: Literal["sections", "items"] | None
     #: Enters `qa_pending()`: the main model reviews and may demote it.
     reviewed: bool
     #: Enters `score_pending()`: the profile gives it an affinity score.
@@ -177,6 +226,9 @@ class PostKind:
     #: overwrite it — a filed post's summary is its correspondent's words (0046),
     #: and re-summarizing it would be Episteme claiming to have read the source.
     summarized: bool
+    #: Waits for its story's fact check, and leaves the feed when the check drops
+    #: the story (0066). False for content a correspondent filed finished.
+    checked: bool
     #: Its feed card reads the story's items, so the feed batch-loads them (and
     #: their sources) for this kind. An article card reads the denormalized
     #: `banner_url` and never touches items; an aggregate reads its primary item;
@@ -186,18 +238,21 @@ class PostKind:
 
 POST_KINDS: dict[str, PostKind] = {
     "article": PostKind(
-        renders_itself=True,
+        renders="sections",
         reviewed=True,
         scored=True,
+        checked=True,
         needs_items=False,
         summarized=True,
     ),
-    # An identity-only cluster card. Nothing was generated, so there is nothing
-    # to review; it still ranks against the profile like any other feed unit.
+    # A cluster, read inside Episteme from its items' stored text (0066). Nothing
+    # was generated, so there is nothing to review; it still ranks against the
+    # profile like any other feed unit.
     "aggregate": PostKind(
-        renders_itself=False,
+        renders="items",
         reviewed=False,
         scored=True,
+        checked=True,
         needs_items=True,
         summarized=True,
     ),
@@ -206,9 +261,10 @@ POST_KINDS: dict[str, PostKind] = {
     # later, and neither is a decision to make before there is a filed post to
     # look at.
     "filed": PostKind(
-        renders_itself=False,
+        renders=None,
         reviewed=False,
         scored=False,
+        checked=False,
         needs_items=True,
         summarized=False,
     ),
@@ -219,24 +275,27 @@ class Post(Base):
     """A feed content unit — ALL feed content is a post (decided 2026-07-18), so
     every visible unit has one id from triage verdict to publication/archival.
     `kind`: `article` = the long-form written post (title/summary/sections filled);
-    `aggregate` = identity-only row for a cluster card — no stored content, the
-    card renders from the story's items at read time (canonical minimum).
+    `aggregate` = identity-only row for a cluster — no stored content, its card
+    and its page render from the story's items at read time (canonical minimum,
+    0066).
     Micro-posts and minigames are later Phase 3 work (definitions in spec §12).
     At most one published post per story at any time. `sections` is the
     typed-section data of spec §6."""
 
     __tablename__ = "posts"
     __table_args__ = (
-        # A post carries a body exactly when it renders itself (0047). Not a rule
-        # about kinds: it is written over the two columns it constrains, so a kind
-        # that arrives later is covered without editing it.
+        # A post that links out carries no body (0047). Until 0066 this was an
+        # iff, a post renders itself exactly when it has a body; an aggregate now
+        # renders its story's items and has neither, which only a join could
+        # check. Not a rule about kinds: it is written over the two columns it
+        # constrains, so a kind that arrives later is covered without editing it.
         # `jsonb_typeof` is not decoration: `jsonb_array_length` RAISES on a JSON
         # scalar rather than returning false, and a constraint that errors is
         # harder to diagnose than one that rejects.
         CheckConstraint(
-            "(href IS NULL) = "
+            "href IS NULL OR NOT "
             "(jsonb_typeof(sections) = 'array' AND jsonb_array_length(sections) > 0)",
-            name="ck_posts_body_iff_self_rendering",
+            name="ck_posts_offsite_has_no_body",
         ),
     )
 
@@ -244,13 +303,12 @@ class Post(Base):
     story_id: Mapped[int] = mapped_column(ForeignKey("stories.id"))
     kind: Mapped[str] = mapped_column(String(20), default="article")
     # Where the card and the canonical URL both go (0047). NULL = this post
-    # renders itself; an aggregate holds its primary item's URL. Stored rather
-    # than derived so the CHECK can exist: a constraint cannot join to
-    # source_items to work out what an aggregate's destination would be.
+    # renders itself, which since 0066 includes an aggregate; a filed post holds
+    # its correspondent's page.
     href: Mapped[str | None] = mapped_column(Text)
     title: Mapped[str | None] = mapped_column(Text)
-    # The card's whole text: what the feed shows and, for an aggregate, all the
-    # reader ever gets. Written by the `summarize` stage for every kind whose
+    # The card's whole text: what the feed shows, and what the reader decides
+    # on before opening the post. Written by the `summarize` stage for every kind whose
     # `PostKind.summarized` is true, and by nothing else - the writer is not
     # asked for one and QA cannot edit it (0050). A `filed` post brings its own.
     summary: Mapped[str | None] = mapped_column(Text)
@@ -566,6 +624,27 @@ class Topic(Base):
     embedding: Mapped[Any | None] = mapped_column(Vector(EMBEDDING_DIM), nullable=True)
     aliases: Mapped[list[str]] = mapped_column(JSONB, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class EditorialRule(Base):
+    """One of the reader's own rules for what the feed carries (0066).
+
+    Plain language, edited on /tune, and handed to triage and to the check as a
+    numbered list, so what counts as crap changes without a commit. A rule
+    applies to stories judged after it was written; nothing re-judges the feed
+    when one changes. Disabling keeps the row, so a `rejected` story still names
+    the rule that dropped it.
+    """
+
+    __tablename__ = "editorial_rules"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    text: Mapped[str] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
 
 
 class Voice(Base):

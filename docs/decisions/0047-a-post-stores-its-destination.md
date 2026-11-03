@@ -2,6 +2,7 @@
 
 - Date: 2026-08-28
 - Status: built and live-verified 2026-08-28
+- Amended by: [0066](0066-the-feed-is-an-aggregator-that-checks-what-it-carries.md), 2026-11-03: an aggregate renders itself from its items instead of linking out, and the CHECK became `ck_posts_offsite_has_no_body`, the half of the iff the columns can state.
 - Rule: `posts.href` holds where a card and the canonical URL both go. NULL means the post renders itself at `/post/{id}`. A database CHECK ties the two together: `(href IS NULL) = (sections is a non-empty array)`. A story's primary item is its earliest `published_at`, then its lowest `id`.
 
 ## Context

@@ -29,7 +29,15 @@ def _post(kind: str, summary: str | None = "A summary that runs long.") -> Simpl
     item = SimpleNamespace(
         title="An item", url="https://example.org/a", source=source, media_refs=None
     )
-    story = SimpleNamespace(items=[item], topics=[], last_item_at=None)
+    story = SimpleNamespace(
+        items=[item],
+        topics=[],
+        last_item_at=None,
+        category=None,
+        check_verdict=None,
+        check_note=None,
+        check_evidence=[],
+    )
     return SimpleNamespace(
         id=42,
         kind=kind,

@@ -1,7 +1,7 @@
 {# One renderer per section type (spec §6). Malformed data never reaches here -
    sections are schema-validated at the LLM boundary, and image/video URLs are
    closed-set validated + attribution-stamped by the pipeline. #}
-{% for section in post.sections %}
+{% for section in sections %}
   {% if section.type == "prose" %}
     <div class="section-prose">{{ section.text | markdown }}</div>
 

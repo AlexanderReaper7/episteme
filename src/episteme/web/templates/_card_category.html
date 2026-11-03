@@ -1,0 +1,6 @@
+{# Where the story is filed (0066), as a link to that section's feed. Above the
+   stretched `.card-link` like `.card-provenance`, or the card would take the
+   click. A filed post and a story nothing has categorized show nothing. #}
+{% if card.category %}
+<a class="card-category" href="/category/{{ card.category }}">{{ card.category_label }}</a>
+{% endif %}

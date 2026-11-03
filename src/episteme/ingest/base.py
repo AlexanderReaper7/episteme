@@ -45,6 +45,10 @@ class RawItem:
     published_at: datetime | None = None
     summary: str | None = None
     media_refs: list[dict[str, Any]] = field(default_factory=list)
+    # The page the item discusses, when the item is a discussion rather than the
+    # page itself: a Reddit link post (0065). `extract` inlines it. Not stored;
+    # the item's own URL is its identity.
+    links_to: str | None = None
 
 
 @dataclass

@@ -2,6 +2,7 @@
 
 - Date: 2026-07-17 (policy), 2026-07-18 (per-source pacing)
 - Status: accepted
+- Amended by: [0065](0065-reddit-is-read-through-the-readers-own-session.md), 2026-11-03: Reddit is read through the reader's session despite its robots.txt; every other host keeps the robots.txt line, now checked in code for pages a Reddit post links to.
 - Rule: all source HTTP goes through `polite_get`. Never raise request volume. Never fetch a robots.txt-disallowed path.
 
 ## Context

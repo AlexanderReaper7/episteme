@@ -13,11 +13,59 @@ stays in each client.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 
-from ..models import Post
+from .. import categories
+from ..models import POST_KINDS, Post, Story
 from .templating import _story_banner
+
+#: What the reader reads for each verdict (0066). `predates` has no entry: a
+#: story published before the check existed wears no verdict at all, rather than
+#: one that sounds like a finding.
+VERDICT_LABELS = {
+    "corroborated": "Corroborated",
+    "primary": "Primary source",
+    "unverified": "Unconfirmed",
+    "disputed": "Disputed",
+    "false": "False",
+    "rejected": "Rejected",
+}
+
+
+@dataclass(frozen=True)
+class Check:
+    """The fact check's verdict as a post wears it: the card shows the label and
+    the note, the post page the evidence as well."""
+
+    verdict: str
+    label: str
+    note: str | None
+    #: `[{title, url, outlet}]`, built from the pages the check fetched (0007).
+    evidence: list[dict] = field(default_factory=list)
+
+
+def check_of(kind: str, story: Story | None) -> Check | None:
+    """The verdict a post of this kind wears, or None: a kind the check does not
+    judge (`POST_KINDS[kind].checked`), a story it has not judged yet, or one
+    marked `predates`."""
+    if story is None or not POST_KINDS[kind].checked:
+        return None
+    label = VERDICT_LABELS.get(story.check_verdict or "")
+    if label is None:
+        return None
+    return Check(
+        verdict=story.check_verdict,
+        label=label,
+        note=story.check_note,
+        evidence=list(story.check_evidence or []),
+    )
+
+
+def category_of(story: Story | None) -> tuple[str | None, str | None]:
+    """(leaf slug, label), or (None, None) for a story nothing has filed."""
+    leaf = story.category if story is not None else None
+    return (leaf, categories.label(leaf)) if leaf else (None, None)
 
 
 @dataclass(frozen=True)
@@ -44,6 +92,11 @@ class Card:
     # An article's own metadata; None on the kinds Episteme did not write.
     reading_time_minutes: int | None
     difficulty: str | None
+    # Where the story is filed (0066): a leaf slug and its label, None on a filed
+    # post and on a story categorized by nothing yet.
+    category: str | None = None
+    category_label: str | None = None
+    check: Check | None = None
 
     @property
     def offsite(self) -> bool:
@@ -55,8 +108,14 @@ def build(post: Post, correspondent_labels: dict[str, str]) -> Card | None:
     aggregate whose story has lost every item has no title to print.
 
     Reads `post.story.items` for aggregate and filed posts, so the caller loads
-    them (`web.app._load_story_items`)."""
+    them (`web.app._load_story_items`). Reads `post.story` for every kind."""
     destination = post.href or f"/post/{post.id}"
+    category, category_label = category_of(post.story)
+    filing = {
+        "category": category,
+        "category_label": category_label,
+        "check": check_of(post.kind, post.story),
+    }
     if post.kind == "aggregate":
         story = post.story
         primary = story.items[0] if story.items else None
@@ -76,6 +135,7 @@ def build(post: Post, correspondent_labels: dict[str, str]) -> Card | None:
             correspondent=None,
             reading_time_minutes=None,
             difficulty=None,
+            **filing,
         )
     if post.kind == "filed":
         story = post.story
@@ -101,6 +161,7 @@ def build(post: Post, correspondent_labels: dict[str, str]) -> Card | None:
             or (primary.source.name if primary else "Filed"),
             reading_time_minutes=None,
             difficulty=None,
+            **filing,
         )
     return Card(
         post_id=post.id,
@@ -118,6 +179,7 @@ def build(post: Post, correspondent_labels: dict[str, str]) -> Card | None:
         correspondent=None,
         reading_time_minutes=post.reading_time_minutes,
         difficulty=post.difficulty,
+        **filing,
     )
 
 

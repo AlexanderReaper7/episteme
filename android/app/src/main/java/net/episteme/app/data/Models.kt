@@ -31,8 +31,34 @@ data class Card(
     val correspondent: String? = null,
     val readingTimeMinutes: Int? = null,
     val difficulty: String? = null,
+    /** Where the story is filed (0066): a leaf slug such as `technology/ai`. */
+    val category: String? = null,
+    val categoryLabel: String? = null,
+    /** The fact check's verdict; null on a filed post and on one never checked. */
+    val check: Check? = null,
     val feedback: CardFeedback,
 )
+
+/** `web/cards.py:Check`. [label] is the server's word for [verdict]. */
+@Serializable
+data class Check(
+    val verdict: String,
+    val label: String,
+    val note: String? = null,
+    val evidence: List<Evidence> = emptyList(),
+)
+
+/** A page the verdict rests on, fetched by the check and kept by code (0007). */
+@Serializable
+data class Evidence(val title: String, val url: String, val outlet: String = "")
+
+/** `/api/categories`: one section and its sub-sections, whose slugs are what
+ * `/api/feed?category=` takes. */
+@Serializable
+data class FeedSection(val slug: String, val label: String, val subs: List<SubSection> = emptyList())
+
+@Serializable
+data class SubSection(val slug: String, val label: String)
 
 /** Each recorded signal carries the event id that undoes it. */
 @Serializable
@@ -66,6 +92,11 @@ data class Post(
     val generatedAt: String? = null,
     val modelUsed: String? = null,
     val sections: List<kotlinx.serialization.json.JsonObject> = emptyList(),
+    /** Whose text an aggregate's inlined page is (0066); empty on an article. */
+    val outlets: List<String> = emptyList(),
+    val check: Check? = null,
+    val category: String? = null,
+    val categoryLabel: String? = null,
 )
 
 /** `/api/voices`: what the web's narration controls read. */

@@ -2,6 +2,7 @@
 
 - Date: 2026-10-12
 - Status: decided 2026-10-12, built, not yet watched running (docs/verification.md)
+- Amended by: [0066](0066-the-feed-is-an-aggregator-that-checks-what-it-carries.md), 2026-11-03, not yet built: `write` is reserved for a whole topic or a major event. [0065](0065-reddit-is-read-through-the-readers-own-session.md) admits r/LocalLLaMA, left out here for its 403.
 - Rule: every prompt frames the feed as "high-quality, informative news". A post and its card are written in the language of the story's primary item, which its source declares as `config["language"]` (`models.LANGUAGES`; absent means English). Topic tags stay English. A source's first fetch keeps only the last `cluster_window_days`. `http_mode` has a third step, `browser`, and a source with a closed feed can be a `listing`.
 
 ## Context
