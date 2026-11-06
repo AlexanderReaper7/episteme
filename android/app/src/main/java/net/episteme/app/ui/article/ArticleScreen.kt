@@ -224,7 +224,7 @@ private fun Article(api: Api, narration: Narration, vm: ArticleViewModel, post: 
             Column(Modifier.padding(horizontal = 16.dp)) {
                 post.modelUsed?.let {
                     Text(
-                        "Written by a local model ($it) from the sources above.",
+                        "Written by $it from the sources above.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Palette.muted,
                     )

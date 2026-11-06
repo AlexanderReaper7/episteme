@@ -119,5 +119,5 @@ def test_the_inlined_page_names_the_outlets_and_claims_no_writer():
     assert "Ars · Phoronix" in html
     assert "<p>The first paragraph.</p>" in html
     assert "Numbers here." in html
-    assert "Written by a local model" not in html
+    assert "Written by" not in html
     assert "min ·" not in html

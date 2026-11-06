@@ -1020,7 +1020,8 @@ async def summarize_posts(
 
     Runs after `qa` so an article is summarized from the body QA leaves behind,
     not the one the writer handed over. It is the ONLY author of `posts.summary`
-    for the kinds that declare `summarized` (0050): the writer is no longer asked
+    for the kinds that declare `summarized` (0050), apart from the first card of
+    a handwritten article, written by its author (0067): the writer is no longer asked
     for one and QA has no tool to edit it, so a card cannot disagree with the post
     it stands for.
 

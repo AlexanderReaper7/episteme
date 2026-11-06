@@ -68,6 +68,10 @@ Who asked for a story: `ingest` is the pipeline's own clustering, `user` is a re
 
 A story's fourth and terminal status, for content a correspondent handed over finished (0046). It never passes through `new`, so `triage_pending()` and `write_pending()` miss it by construction: both match a status by name rather than excluding one.
 
+### Handwritten
+
+An article an agent wrote in a session and filed through `episteme.handwritten`, instead of the writer stage (0067). It is stored by the writer's own code and is otherwise an ordinary article; `posts.model_used` names the model that wrote it.
+
 ### Archived
 
 A post that left `published`, superseded by a rewrite or demoted by QA. At most one published post per story at any time.

@@ -79,7 +79,7 @@
     {% if inlined %}
     The outlets' own text, read and stored by Episteme. The originals are in the sources above.
     {% else %}
-    Written by a local model ({{ post.model_used }}) from the sources above.
+    Written by {{ post.model_used }} from the sources above.
     {% endif %}
     <a href="/">{{ ico.icon("back") }} back to feed</a>
     <a href="/post/{{ post.id }}/provenance">{{ ico.icon("provenance") }} provenance</a>

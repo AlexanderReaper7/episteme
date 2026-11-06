@@ -2,7 +2,8 @@
 
 - Date: 2026-08-30
 - Status: live-verified 2026-08-30, backfill included (683 posts, 78 minutes)
-- Rule: `posts.summary` is the whole text of a feed card, and the `summarize` stage is its only author for every kind whose `PostKind.summarized` is true. It runs after `qa`, so an article is summarized from the body the reader would actually open. A replaced summary moves to `post_summaries`; a stale one is marked by clearing `summarized_at`, never by clearing the text. The feed shows no post without a summary.
+- Amended by: [0067](0067-an-article-can-be-written-outside-the-pipeline.md), 2026-11-06: an article filed by `episteme.handwritten` brings a card its author wrote from the finished body; `summarize` rewrites it only when the cluster grows or QA edits the body.
+- Rule: `posts.summary` is the whole text of a feed card, and the `summarize` stage is its only author for every kind whose `PostKind.summarized` is true, except the first card of a handwritten article (0067). It runs after `qa`, so an article is summarized from the body the reader would actually open. A replaced summary moves to `post_summaries`; a stale one is marked by clearing `summarized_at`, never by clearing the text. The feed shows no post without a summary.
 
 ## Context
 

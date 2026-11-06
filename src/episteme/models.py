@@ -310,7 +310,8 @@ class Post(Base):
     # The card's whole text: what the feed shows, and what the reader decides
     # on before opening the post. Written by the `summarize` stage for every kind whose
     # `PostKind.summarized` is true, and by nothing else - the writer is not
-    # asked for one and QA cannot edit it (0050). A `filed` post brings its own.
+    # asked for one and QA cannot edit it (0050). A `filed` post brings its own, and
+    # so does an article filed by `episteme.handwritten` (0067).
     summary: Mapped[str | None] = mapped_column(Text)
     # When `summary` was written. The staleness test is mechanical: a summary is
     # due again once the post's body or its story's cluster is newer than this,
