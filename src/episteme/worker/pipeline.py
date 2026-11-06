@@ -32,7 +32,7 @@ from ..llm.prompts import (
     CATEGORIZE_SYSTEM,
     TRIAGE_SYSTEM,
 )
-from ..llm.schemas import CardSummary, CategoryResult, TriageResult
+from ..llm.schemas import CardSummary, CategoryResult, PostDraft, TriageResult
 from ..models import (
     CHECK_KEPT,
     PRIMARY_ITEM_ORDER,
@@ -75,6 +75,12 @@ def update_centroid(centroid: list[float], count: int, embedding: list[float]) -
 # --- Stage 1: embed -------------------------------------------------------------
 
 
+def embed_text(item: SourceItem) -> str:
+    """What an item's vector is computed from. One definition, because a vector
+    from any other text would cluster against the stored ones by accident."""
+    return f"{item.title or ''}\n{_plain_text(item)[:1500]}"
+
+
 async def embed_new_items(session: AsyncSession, limit: int | None = None) -> int:
     # Heal the vocabulary first. `topics.resolve` runs during triage and creates
     # entries without an embedding when the embed endpoint is down, and a
@@ -104,7 +110,7 @@ async def embed_new_items(session: AsyncSession, limit: int | None = None) -> in
             log.info("embed stage pausing after %d items", embedded)
             break
         batch = items[start : start + settings.embed_batch_size]
-        texts = [f"{item.title or ''}\n{_plain_text(item)[:1500]}" for item in batch]
+        texts = [embed_text(item) for item in batch]
         with llm_context(stage="embed"):
             vectors = await gateway.embed(texts)
         for item, vector in zip(batch, vectors, strict=True):
@@ -125,41 +131,50 @@ async def cluster_items(session: AsyncSession, limit: int | None = None) -> int:
     if limit is not None:
         query = query.limit(limit)
     items = (await session.execute(query)).scalars().all()
-    max_distance = 1.0 - settings.cluster_similarity_threshold
     clustered = 0
     for item in items:
-        cutoff = _item_time(item) - timedelta(days=settings.cluster_window_days)
-        distance_col = Story.centroid.cosine_distance(item.embedding).label("distance")
-        nearest = (
-            await session.execute(
-                select(Story, distance_col)
-                .where(Story.last_item_at >= cutoff, Story.centroid.is_not(None))
-                .order_by(distance_col)
-                .limit(1)
-            )
-        ).first()
-
-        if nearest is not None and nearest.distance <= max_distance:
-            story = nearest.Story
-            story.centroid = update_centroid(
-                list(story.centroid), story.item_count, list(item.embedding)
-            )
-            story.item_count += 1
-            story.last_item_at = max(story.last_item_at, _item_time(item))
-            story.first_item_at = min(story.first_item_at, _item_time(item))
-        else:
-            story = Story(
-                centroid=list(item.embedding),
-                item_count=1,
-                first_item_at=_item_time(item),
-                last_item_at=_item_time(item),
-            )
-            session.add(story)
-            await session.flush()
-        item.story_id = story.id
+        await cluster_item(session, item)
         clustered += 1
     await session.commit()
     return clustered
+
+
+async def cluster_item(session: AsyncSession, item: SourceItem) -> Story:
+    """Put one embedded item into the nearest story inside the window, or a new one.
+
+    The caller orders its items by publish time and commits; this flushes only a
+    new story, so that the next item can join it."""
+    max_distance = 1.0 - settings.cluster_similarity_threshold
+    cutoff = _item_time(item) - timedelta(days=settings.cluster_window_days)
+    distance_col = Story.centroid.cosine_distance(item.embedding).label("distance")
+    nearest = (
+        await session.execute(
+            select(Story, distance_col)
+            .where(Story.last_item_at >= cutoff, Story.centroid.is_not(None))
+            .order_by(distance_col)
+            .limit(1)
+        )
+    ).first()
+
+    if nearest is not None and nearest.distance <= max_distance:
+        story = nearest.Story
+        story.centroid = update_centroid(
+            list(story.centroid), story.item_count, list(item.embedding)
+        )
+        story.item_count += 1
+        story.last_item_at = max(story.last_item_at, _item_time(item))
+        story.first_item_at = min(story.first_item_at, _item_time(item))
+    else:
+        story = Story(
+            centroid=list(item.embedding),
+            item_count=1,
+            first_item_at=_item_time(item),
+            last_item_at=_item_time(item),
+        )
+        session.add(story)
+        await session.flush()
+    item.story_id = story.id
+    return story
 
 
 # --- Stage 3: triage -------------------------------------------------------------
@@ -881,44 +896,23 @@ async def write_posts(
             ).items()
         }
 
-        item_urls = {item.url for item in items}
-        sections = sanitize_media_sections(
-            [s.model_dump() for s in outcome.draft.sections], media_candidates(items)
-        )
-        sections.append(_sources_section(items))
         further = _further_reading_section(
-            outcome.fetch_log, item_urls, outcome.draft.further_reading_urls
+            outcome.fetch_log, {item.url for item in items}, outcome.draft.further_reading_urls
         )
-        if further:
-            sections.append(further)
-        # The new article supersedes whatever the story published before — an
-        # older article (rewrite) or its aggregate card. One published post per story.
-        await session.execute(
-            update(Post)
-            .where(Post.story_id == story.id, Post.status == "published")
-            .values(status="archived", archived_at=datetime.now(UTC))
-        )
-        post = Post(
-            story_id=story.id,
-            kind="article",
-            title=outcome.draft.title,
-            # No summary: the `summarize` stage writes it from the finished body,
-            # after QA has edited that body (0050).
-            difficulty=outcome.draft.difficulty,
+        post = await publish_article(
+            session,
+            story,
+            items,
+            outcome.draft,
+            further=further,
             # Same closed-set enforcement as triage: the writer's topics are its
             # own editorial call, but they enter the vocabulary through code, and
             # the writer is shown no vocabulary either. What is not already in the
             # vocabulary lands in pass 3, below.
             topics=_ordered_labels(outcome.draft.topics, known_topics),
-            sections=sections,
-            reading_time_minutes=_reading_time(sections),
-            banner_url=story_banner_url(items),
             model_used=gateway.model_for("main"),
         )
-        session.add(post)
-        await session.flush()
         new_post_id = post.id
-        story.status = "written"
         await session.commit()
         await _stamp_post_calls(session, attempt, new_post_id)
         deferred_topics.append((new_post_id, outcome.draft.topics, known_topics))
@@ -928,6 +922,56 @@ async def write_posts(
     # Pass 3 (fast): the one place in this stage that may swap the model.
     await _resolve_deferred_topics(session, deferred_topics)
     return written
+
+
+async def publish_article(
+    session: AsyncSession,
+    story: Story,
+    items: list[SourceItem],
+    draft: PostDraft,
+    *,
+    further: dict | None,
+    topics: list[str],
+    model_used: str,
+) -> Post:
+    """Store a finished draft as the story's one published article.
+
+    The body is the draft's sections with the media closed set enforced, then the
+    citation tails built in code (0007): `sources` from the story's items, and
+    `further` from pages that were actually fetched. Whatever the story published
+    before, an older article or its aggregate card, is archived. Leaves the
+    commit to the caller.
+
+    Shared by the writer and `episteme.handwritten` (0067), so an article written
+    outside the pipeline is stored by the same code as one written inside it."""
+    sections = sanitize_media_sections(
+        [section.model_dump() for section in draft.sections], media_candidates(items)
+    )
+    sections.append(_sources_section(items))
+    if further:
+        sections.append(further)
+    await session.execute(
+        update(Post)
+        .where(Post.story_id == story.id, Post.status == "published")
+        .values(status="archived", archived_at=datetime.now(UTC))
+    )
+    post = Post(
+        story_id=story.id,
+        kind="article",
+        title=draft.title,
+        # No summary: the `summarize` stage writes it from the finished body,
+        # after QA has edited that body (0050).
+        difficulty=draft.difficulty,
+        topics=topics,
+        sections=sections,
+        reading_time_minutes=_reading_time(sections),
+        banner_url=story_banner_url(items),
+        model_used=model_used,
+    )
+    session.add(post)
+    await session.flush()
+    story.status = "written"
+    return post
 
 
 # --- Stage 6: summarize ----------------------------------------------------------
