@@ -5,6 +5,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
@@ -33,6 +36,10 @@ fun App(opened: Flow<Opened>) {
         }
     }
     LaunchedEffect(opened) { opened.collect { open(it.destination, it.title) } }
+    // While the app is on screen and shows answers the phone kept, it asks whether
+    // the server answers again (0068)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(api, lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { api.watchServer() } }
     val openKey: (NavKey) -> Unit = { backStack.add(it) }
     val back: () -> Unit = { backStack.removeLastOrNull() }
 

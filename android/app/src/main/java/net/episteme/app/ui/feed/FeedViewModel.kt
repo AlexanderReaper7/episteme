@@ -33,6 +33,17 @@ class FeedViewModel(private val api: Api) : ViewModel() {
 
     init {
         load(reset = true)
+        loadSections()
+        // The server answers again after the feed showed what the phone kept (0068)
+        viewModelScope.launch {
+            api.back.collect {
+                load(reset = true)
+                loadSections()
+            }
+        }
+    }
+
+    private fun loadSections() {
         viewModelScope.launch {
             // The bar is navigation, not content: a feed that loads without it is
             // still the feed, so a failure here leaves the bar out and says nothing.

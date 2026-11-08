@@ -39,6 +39,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import net.episteme.app.data.Api
+import net.episteme.app.ui.StaleLine
 import net.episteme.app.ui.WebKey
 import net.episteme.app.ui.theme.Palette
 import androidx.navigation3.runtime.NavKey
@@ -92,6 +93,7 @@ fun FeedScreen(api: Api, open: (String, String) -> Unit, openKey: (NavKey) -> Un
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
+            StaleLine(api)
             // Outside the list, so an empty section still offers the way back out.
             SectionBar(state.sections, state.category, vm::select, Modifier.padding(bottom = 8.dp))
             PullToRefreshBox(

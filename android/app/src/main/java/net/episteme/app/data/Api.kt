@@ -1,6 +1,10 @@
 package net.episteme.app.data
 
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -8,6 +12,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNamingStrategy
+import okhttp3.CacheControl
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -20,8 +25,38 @@ class ApiError(message: String) : Exception(message)
 /** What one post's controls now show, after a tap anywhere in the app. */
 data class FeedbackChange(val postId: Long, val feedback: CardFeedback)
 
-class Api(baseUrl: String, val client: OkHttpClient) {
+/** The server's JSON API. [client] keeps the server's answers and shows them when
+ * it gives none, by [kept] (0068). */
+class Api(baseUrl: String, val client: OkHttpClient, private val kept: KeptAnswers = KeptAnswers()) {
     val base: HttpUrl = baseUrl.toHttpUrl()
+
+    /** When the oldest kept answer the screens show was fetched, while the server
+     * has not answered since; null while everything shown is its latest (0068). */
+    val staleSince: StateFlow<Long?> get() = kept.staleSince
+
+    /** The server answered after kept answers were shown: a screen fetches again. */
+    val back: SharedFlow<Unit> get() = kept.back
+
+    /** While the screens show kept answers, asks the server every few seconds
+     * whether it answers again, until it does; for as long as the caller runs it. */
+    suspend fun watchServer() {
+        kept.staleSince.collectLatest { since ->
+            if (since == null) return@collectLatest
+            while (true) {
+                delay(KeptAnswers.PROBE_MS)
+                probe()
+            }
+        }
+    }
+
+    /** `/health`, past the cache: an answer clears [staleSince]. */
+    private suspend fun probe() = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(url("health")).cacheControl(CacheControl.FORCE_NETWORK).build()
+        try {
+            client.newCall(request).execute().close()
+        } catch (_: IOException) {
+        }
+    }
 
     @OptIn(ExperimentalSerializationApi::class)
     val json = Json {

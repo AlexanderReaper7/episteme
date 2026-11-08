@@ -29,6 +29,7 @@ Phases 1 to 4 are built and live. "Live" and "tested" are different claims:
 | card layout: a third picture, measured clamp (0052); header burger (0053) | live-verified 2026-08-31 in Firefox at 2560x1400, 900x600 and 390x844 |
 | Reddit, one source per subreddit through the reader's session (0065) | built 2026-11-03. Read once through the live worker with the reader's cookie: 10 posts of one subreddit. No subreddit is a source yet, so no scheduled ingest has run |
 | aggregator pivot (0066): aggregates read inside Episteme; categories, rules, a fact check on every story, the article bar | built 2026-11-03, rehearsed the same day on a copy of the live database (migrations, triage, check, web, app), deployed 13:34. The pipeline is still paused (since 2026-10-18), so no live story has been checked |
+| the app shows what it kept when the server does not answer (0068) | built 2026-11-08, watched on the emulator against the live server: offline after a restart, the kept feed and article with the line; back, `/health` answered and every screen fetched again. Not yet on the phone |
 | notifications (0056), drawn by the app over UnifiedPush (0064) | the ntfy-topic path was live-verified 2026-09-10. The UnifiedPush path that replaced it was built 2026-10-18 and watched the same day: a digest pushed, decrypted by the connector and drawn on the `digest` channel. No tap, no lunch push and no cron firing on its own yet |
 
 **Read [docs/verification.md](docs/verification.md) before claiming a path works.** It holds the paths that were rewritten but not yet observed running, and the open content-quality gaps.
@@ -209,10 +210,11 @@ GET    /api/posts/458/feedback  # one card's recorded signals; the app re-reads 
 # The emulator cannot reach the host through 10.0.2.2 on this machine (connects
 # time out), so tunnel the port with adb and build against loopback. A debug
 # build allows cleartext to 127.0.0.1 only; release is HTTPS only.
-# Host GPU, through XWayland's display. `-gpu swiftshader_indirect` hangs the
+# Host GPU, through XWayland's display, :0 on 2026-11-08 (:1 no longer exists; the
+# emulator hangs without a renderer and ignores SIGTERM). `-gpu swiftshader_indirect` hangs the
 # first WebView draw forever (an ANR on any diagram or admin page), and
 # `-gpu host` without DISPLAY cannot start its renderer and never boots.
-DISPLAY=:1 emulator -avd episteme -no-window -gpu host &   # google_apis x86_64, API 37
+DISPLAY=:0 emulator -avd episteme -no-window -gpu host &   # google_apis x86_64, API 37
 adb reverse tcp:8201 tcp:8201
 (cd android && ./gradlew -q assembleDebug -Pepisteme.baseUrl=http://127.0.0.1:8201)
 adb install -r android/app/build/outputs/apk/debug/app-debug.apk

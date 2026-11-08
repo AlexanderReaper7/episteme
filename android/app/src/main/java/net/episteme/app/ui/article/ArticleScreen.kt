@@ -56,6 +56,7 @@ import net.episteme.app.data.Post
 import net.episteme.app.data.Voices
 import net.episteme.app.playback.Narration
 import net.episteme.app.ui.feed.CheckLine
+import net.episteme.app.ui.StaleLine
 import net.episteme.app.ui.formatAt
 import net.episteme.app.ui.theme.Palette
 
@@ -66,14 +67,19 @@ sealed interface ArticleState {
 }
 
 class ArticleViewModel(private val api: Api, private val postId: Long) : ViewModel() {
-    val state: StateFlow<ArticleState> = MutableStateFlow<ArticleState>(ArticleState.Loading).also { flow ->
+    private val _state = MutableStateFlow<ArticleState>(ArticleState.Loading)
+    val state: StateFlow<ArticleState> = _state.asStateFlow()
+
+    /** The post; a failure leaves a post already shown in place. */
+    private fun loadPost() {
         viewModelScope.launch {
-            flow.value = try {
+            val result = try {
                 ArticleState.Loaded(api.post(postId))
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 ArticleState.Failed(e.message ?: e.toString())
             }
+            if (result is ArticleState.Loaded || _state.value !is ArticleState.Loaded) _state.value = result
         }
     }
 
@@ -90,11 +96,18 @@ class ArticleViewModel(private val api: Api, private val postId: Long) : ViewMod
     val voices: StateFlow<Voices?> = _voices.asStateFlow()
 
     init {
-        viewModelScope.launch {
-            _voices.value = runCatching { api.voices() }.getOrNull()?.takeIf { it.configured && it.voices.isNotEmpty() }
-        }
+        load()
         viewModelScope.launch {
             api.feedbackChanges.collect { if (it.postId == postId) _feedback.value = it.feedback }
+        }
+        // The server answers again after the article showed what the phone kept (0068)
+        viewModelScope.launch { api.back.collect { load() } }
+    }
+
+    private fun load() {
+        loadPost()
+        viewModelScope.launch {
+            _voices.value = runCatching { api.voices() }.getOrNull()?.takeIf { it.configured && it.voices.isNotEmpty() }
         }
         mutate { _feedback.value = api.cardFeedback(postId) }
     }
@@ -129,7 +142,7 @@ fun ArticleScreen(api: Api, narration: Narration, postId: Long, open: (String, S
         containerColor = Palette.bg,
         topBar = {
             TopAppBar(
-                title = {},
+                title = { StaleLine(api) },
                 navigationIcon = {
                     IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
                 },

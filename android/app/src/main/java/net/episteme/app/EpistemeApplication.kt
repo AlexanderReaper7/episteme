@@ -11,13 +11,23 @@ import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import java.io.File
 import net.episteme.app.data.Api
+import net.episteme.app.data.KeptAnswers
 import net.episteme.app.push.Notifications
+import okhttp3.Cache
 import okhttp3.OkHttpClient
 
 class EpistemeApplication : Application(), SingletonImageLoader.Factory {
     val client: OkHttpClient by lazy { OkHttpClient() }
-    val api: Api by lazy { Api(BuildConfig.BASE_URL, client) }
+    val api: Api by lazy {
+        // The API's own client: its cache and its idea of whether the server
+        // answers are the API's, and an image host that is down is neither (0068).
+        // In the cache directory, which no backup takes and Android may empty.
+        val kept = KeptAnswers()
+        val cached = client.newBuilder().cache(Cache(File(cacheDir, "answers"), ANSWERS_BYTES)).addInterceptor(kept).build()
+        Api(BuildConfig.BASE_URL, cached, kept)
+    }
 
     /** For work a service starts and does not wait for, such as handing the
      * server a push endpoint: the process outlives the call that asked for it. */
@@ -43,6 +53,12 @@ class EpistemeApplication : Application(), SingletonImageLoader.Factory {
         } catch (e: UnsupportedOperationException) {
             // An installed WebView too old for async start-up starts lazily, as before.
         }
+    }
+
+    private companion object {
+        /** The most the server's kept answers take on the phone; OkHttp drops the
+         * least recently used beyond it (0068) */
+        const val ANSWERS_BYTES = 32L shl 20
     }
 
     // Banners are hotlinked from the sources (spec §6). Coil caches them on the

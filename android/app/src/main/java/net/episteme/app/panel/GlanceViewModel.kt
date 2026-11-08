@@ -39,6 +39,8 @@ class GlanceViewModel(private val api: Api) : ViewModel() {
 
     init {
         refresh()
+        // The server answers again after the panel showed what the phone kept (0068)
+        viewModelScope.launch { api.back.collect { refresh() } }
     }
 
     fun refresh() {

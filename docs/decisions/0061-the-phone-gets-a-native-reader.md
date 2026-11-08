@@ -3,6 +3,7 @@
 - Date: 2026-10-10
 - Status: decided 2026-10-10, being built
 - Supersedes: the "native Android app" rejection in [0056](0056-the-phone-is-told-twice-a-day.md). The notifications and the manifest stand.
+- Amended by: [0068](0068-the-app-shows-what-it-kept-when-the-server-does-not-answer.md), 2026-11-08: the app's reads keep their answers on the phone and show them when the server gives none.
 - Rule: the Android app lives in `android/`, in Kotlin with Jetpack Compose, and reads the JSON API. It decides nothing that the web feed also decides: what a card shows is built once in `web/cards.py`, which `_feed.html` renders and `/api/feed` serializes.
 
 ## Context

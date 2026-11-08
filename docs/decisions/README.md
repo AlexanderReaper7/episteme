@@ -42,6 +42,7 @@ Nothing here is edited to reflect later changes. A decision that was replaced ge
 | [0037](0037-a-reader-requested-story-outranks-the-pipeline.md) | A reader-requested story outranks the pipeline, and says so in a column | 2026-08-11 |
 | [0066](0066-the-feed-is-an-aggregator-that-checks-what-it-carries.md) | The feed is an aggregator: every story fact-checked, filtered by the reader's rules, categorized in two levels, and read inside Episteme; an article covers a whole topic or a major event | 2026-11-03 |
 | [0067](0067-an-article-can-be-written-outside-the-pipeline.md) | An article can be written outside the pipeline by an agent, and is stored by the writer's own code | 2026-11-06 |
+| [0068](0068-the-app-shows-what-it-kept-when-the-server-does-not-answer.md) | The app shows what it kept when the server does not answer: OkHttp's cache, shown when the server gives none, a line saying so, and `/health` asked until it answers | 2026-11-08 |
 
 ## The assistant
 

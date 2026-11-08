@@ -1,5 +1,6 @@
 package net.episteme.app.ui
 
+import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -15,3 +16,6 @@ fun formatAt(iso: String?): String {
         iso
     }
 }
+
+/** The same, for milliseconds since the epoch. */
+fun formatAt(millis: Long): String = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(DISPLAY)

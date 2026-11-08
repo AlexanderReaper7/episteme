@@ -1,5 +1,8 @@
 package net.episteme.app.panel
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import android.content.Context
 import android.provider.Settings
 import android.widget.Toast
@@ -35,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.distinctUntilChanged
 import net.episteme.app.data.Api
 import net.episteme.app.ui.Route
+import net.episteme.app.ui.StaleLine
 import net.episteme.app.ui.feed.FeedViewModel
 import net.episteme.app.ui.openExternal
 import net.episteme.app.ui.openInApp
@@ -77,6 +81,10 @@ fun PanelContent(panel: Panel, api: Api, feed: FeedViewModel, glance: GlanceView
     val glanceState by glance.state.collectAsStateWithLifecycle()
     val open: (String, String) -> Unit = { destination, title -> openFromPanel(panel, api, destination, title) }
     val list = rememberLazyListState()
+    // While the panel is open and shows answers the phone kept, it asks whether
+    // the server answers again (0068)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(api, lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { api.watchServer() } }
 
     LaunchedEffect(list) {
         snapshotFlow {
@@ -111,6 +119,7 @@ fun PanelContent(panel: Panel, api: Api, feed: FeedViewModel, glance: GlanceView
                         .padding(horizontal = 4.dp, vertical = 8.dp),
                 )
             }
+            item(key = "stale") { StaleLine(api) }
             glanceState.error?.let { message ->
                 item(key = "glance-error") { Retry("Glance did not load: $message", glance::refresh) }
             }
