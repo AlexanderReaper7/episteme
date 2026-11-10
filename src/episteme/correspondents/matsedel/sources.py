@@ -1,4 +1,4 @@
-"""The four restaurants, as `sources` rows, and the adapter that owns their type.
+"""The restaurants, as `sources` rows, and the adapter that owns their type.
 
 **One row per restaurant, not one for Matsedel.** Each site then keeps its own
 cooldown, its own HTTP cache validators and its own enabled flag, so the week one
@@ -35,14 +35,17 @@ log = logging.getLogger("episteme.correspondents.matsedel")
 
 TYPE_NAME = "matsedel"
 
-#: robots.txt checked by hand 2026-08-28, all four allow it. Squarespace
+#: Koppargrillen was dropped 2026-11-10 by the reader's choice. Its `sources` row
+#: (id 13) stays, disabled, because its filed items and stored weeks reference it;
+#: `ensure_sources` keys on `site` and never re-enables a row.
+#:
+#: robots.txt checked by hand 2026-08-28, all allowed it. Squarespace
 #: (restaurangitalia) lists `ClaudeBot`, `anthropic-ai` and `GPTBot` in the same
 #: group as `*` with no `Disallow: /`, so its block-AI toggle is off; the others
 #: are a WordPress default, a permissive default, and no robots.txt at all.
 #: `site` is the stable identity inside a filed item's period key, so it must not
 #: change once a week has been filed under it.
 RESTAURANTS = (
-    {"site": "koppargrillen", "name": "Koppargrillen", "url": "https://koppargrillen.se/lunch/"},
     {
         "site": "italia",
         "name": "Restaurang Italia",
@@ -76,7 +79,7 @@ class MatsedelAdapter:
 
 
 async def ensure_sources(session: AsyncSession) -> int:
-    """Get-or-create the four rows. Returns how many were added.
+    """Get-or-create the rows. Returns how many were added.
 
     Not a seed, for the reason `correspondents/rows.py` gives: seeding fires only
     into an empty table, so an existing database would never get a row for a

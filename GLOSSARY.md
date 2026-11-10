@@ -212,7 +212,7 @@ The launcher's left page on the phone, the screen a swipe right on the home scre
 
 ### Matsedel
 
-The first correspondent, built 2026-08-28 (`correspondents/matsedel/`, 0046): the lunch menus of four restaurants in Vanersborg, read from their own sites once a week. A plugin rather than an external service, because it fetches from someone else's site and only in-process code can be held to `polite_get`. One read of a week is stored and then files five posts, one per weekday, each publishing at 06:00 and expiring at 14:00 local. The week itself lives on `/c/matsedel` and outlives the posts.
+The first correspondent, built 2026-08-28 (`correspondents/matsedel/`, 0046): the lunch menus of three restaurants in Vanersborg, read from their own sites once a week. A plugin rather than an external service, because it fetches from someone else's site and only in-process code can be held to `polite_get`. One read of a week is stored and then files five posts, one per weekday, each publishing at 06:00 and expiring at 14:00 local. The week itself lives on `/c/matsedel` and outlives the posts.
 
 ### Line
 

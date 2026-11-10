@@ -1,4 +1,4 @@
-"""Matsedel: the lunch menus of four restaurants in Vanersborg (0046).
+"""Matsedel: the lunch menus of three restaurants in Vanersborg (0046).
 
 The first correspondent, and the reason the class exists. It fits nothing in the
 pipeline: four menus are four documents that never cluster, there is nothing to
