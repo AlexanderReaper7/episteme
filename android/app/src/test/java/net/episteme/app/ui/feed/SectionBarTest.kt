@@ -41,6 +41,20 @@ class SectionBarTest {
         assertEquals(1, sectionRows(sections, "sweden").size)
     }
 
+    @Test fun `a swipe steps through the top row, whatever is selected`() {
+        for (category in listOf(null, "sweden", "technology", "technology/ai")) {
+            assertEquals(sectionRows(sections, category)[0].map { it.category }, sectionPages(sections))
+        }
+    }
+
+    @Test fun `a sub-section is on its section's page`() {
+        assertEquals(0, pageOf(sections, null))
+        assertEquals(1, pageOf(sections, "sweden"))
+        assertEquals(2, pageOf(sections, "technology"))
+        assertEquals(2, pageOf(sections, "technology/ai"))
+        assertEquals("technology", sectionPages(sections)[pageOf(sections, "technology/ai")])
+    }
+
     @Test fun `a label reads as the server writes it`() {
         assertEquals("Technology › AI", categoryLabel(sections, "technology/ai"))
         assertEquals("Sweden", categoryLabel(sections, "sweden"))
