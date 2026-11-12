@@ -61,7 +61,13 @@ fun FeedScreen(api: Api, open: (String, String) -> Unit, openKey: (NavKey) -> Un
     val scroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
 
     // A section's stream starts at its own top, not where the last one was left.
-    LaunchedEffect(state.category) { list.scrollToItem(0) }
+    // On the tap, not as an effect keyed on `state.category`: an effect runs again
+    // whenever the feed re-enters composition, which is every return from an
+    // article, and it threw away the position the list state had just restored.
+    val select: (String?) -> Unit = { category ->
+        if (category != state.category) list.requestScrollToItem(0)
+        vm.select(category)
+    }
 
     LaunchedEffect(list) {
         snapshotFlow {
@@ -95,7 +101,7 @@ fun FeedScreen(api: Api, open: (String, String) -> Unit, openKey: (NavKey) -> Un
         Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             StaleLine(api)
             // Outside the list, so an empty section still offers the way back out.
-            SectionBar(state.sections, state.category, vm::select, Modifier.padding(bottom = 8.dp))
+            SectionBar(state.sections, state.category, select, Modifier.padding(bottom = 8.dp))
             PullToRefreshBox(
                 isRefreshing = state.refreshing,
                 onRefresh = vm::refresh,
