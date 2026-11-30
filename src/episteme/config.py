@@ -347,7 +347,7 @@ class Settings(BaseSettings):
 
     # --- Backups (the worker owns backups; it already runs procrastinate, so no
     # separate service). Custom format (-Fc) is restore-selective via pg_restore
-    # and, on PG18/PGDG pg_dump, compresses with zstd instead of the default gzip
+    # and, on PG19/PGDG pg_dump, compresses with zstd instead of the default gzip
     # (--compress=zstd:<level>) — the WAL is already zstd-compressed
     # (wal_compression=zstd in compose), this brings the base dumps in line. Dumps
     # land in backup_dir (bind-mounted to the host in compose) and are pruned past

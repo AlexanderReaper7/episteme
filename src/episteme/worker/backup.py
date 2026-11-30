@@ -1,10 +1,10 @@
 """Database backups, owned by the worker.
 
 The worker already runs procrastinate, so it owns backups too rather than a
-separate service. Each run shells out to `pg_dump` in the PG18 custom format
+separate service. Each run shells out to `pg_dump` in the PostgreSQL custom format
 (`-Fc`) with zstd compression (`--compress=zstd:<level>`) — restore-selective via
 `pg_restore`, and matching the zstd-compressed WAL. The worker image ships the
-PGDG `postgresql-client-18` so this pg_dump is >= the server and built with zstd.
+PGDG `postgresql-client-19` so this pg_dump is >= the server and built with zstd.
 Dumps land in `settings.backup_dir` (bind-mounted to the host in compose) and old
 ones are pruned past `backup_retention_days`.
 
