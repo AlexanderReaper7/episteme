@@ -1,6 +1,6 @@
 services:
   db:
-    image: pgvector/pgvector:pg18
+    image: pgvector/pgvector:pg19
     # zstd-compress full-page images in the WAL (no zstd for table data;
     # large text columns are TOAST/pglz-compressed automatically).
     command: postgres -c wal_compression=zstd
@@ -13,7 +13,7 @@ services:
     ports:
       - "127.0.0.1:5433:5432"
     volumes:
-      - pgdata:/var/lib/postgresql
+      - pgdata19:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U episteme -d episteme"]
       interval: 5s
@@ -160,7 +160,7 @@ services:
     restart: unless-stopped
 
 volumes:
-  pgdata:
+  pgdata19:
 
 networks:
   default:
