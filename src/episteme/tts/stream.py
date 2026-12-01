@@ -24,7 +24,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from .fish import stream_tts
+from . import providers
+from .voices import Voice
 
 log = logging.getLogger("episteme.tts.stream")
 
@@ -52,14 +53,14 @@ async def synthesize_to_file(
     *,
     text: str,
     dest: Path,
+    voice: Voice,
     sink: Callable[[bytes], Awaitable[None]] | None = None,
-    **synth_kwargs,
 ) -> StreamResult:
-    """Stream `text` into `dest` (atomic via a `.part` temp file). If `sink` is
-    given, each chunk is forwarded to it too (the web tee's queue feeder). Raises
-    on failure after removing the partial file; `**synth_kwargs` go to
-    `fish.stream_tts` (api_key, model, ref_id, params, audio_format, …)."""
-    audio_format = synth_kwargs.get("audio_format", "opus")
+    """Stream `text` in `voice` into `dest` (atomic via a `.part` temp file). If
+    `sink` is given, each chunk is forwarded to it too (the web tee's queue
+    feeder). Raises on failure after removing the partial file. The voice's
+    provider decides how it is synthesized (`providers.stream`)."""
+    audio_format = providers.audio_format(voice)
     dest.parent.mkdir(parents=True, exist_ok=True)
     # Unique temp name so concurrent syntheses of the same dest (e.g. two players
     # hitting the stream endpoint before either caches) don't clobber each other's
@@ -68,13 +69,13 @@ async def synthesize_to_file(
     total = 0
     try:
         with tmp.open("wb") as f:
-            async for chunk in stream_tts(text, **synth_kwargs):
+            async for chunk in providers.stream(voice, text):
                 f.write(chunk)
                 total += len(chunk)
                 if sink is not None:
                     await sink(chunk)
         if total == 0:
-            raise RuntimeError("Fish TTS produced no audio")
+            raise RuntimeError(f"{voice.provider} produced no audio")
         _atomic_replace(tmp, dest)
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -105,9 +106,9 @@ async def tee_to_client(
     *,
     text: str,
     dest: Path,
+    voice: Voice,
     on_success: Callable[[StreamResult], Awaitable[None]],
     on_failure: Callable[[BaseException], Awaitable[None]],
-    **synth_kwargs,
 ) -> AsyncIterator[bytes]:
     """Return an async iterator of audio chunks for a StreamingResponse while the
     synthesis+cache runs as an independent background task. The task survives a
@@ -117,7 +118,7 @@ async def tee_to_client(
 
     async def run() -> None:
         try:
-            result = await synthesize_to_file(text=text, dest=dest, sink=queue.put, **synth_kwargs)
+            result = await synthesize_to_file(text=text, dest=dest, voice=voice, sink=queue.put)
             await on_success(result)
         except BaseException as exc:  # noqa: BLE001 — reported via on_failure
             log.warning("tee synthesis for %s failed: %s", dest.name, exc)

@@ -47,6 +47,7 @@ from ..models import (
 )
 from ..recommend import profile, scorers, scoring, topics
 from ..tts import build_script, default_voice_id, get_voice, script_hash, synthesize_to_file
+from ..tts import providers as tts_providers
 from ..tts.store import upsert_post_audio as _upsert_post_audio
 from . import pending
 from .app import app
@@ -1170,21 +1171,20 @@ async def narrate_posts(
     synthesized this pass.
 
     `voice` is a catalog id (tts.voices, backed by the `voices` table); None
-    resolves to the configured/catalog default. Uses the external Fish Audio API
-    — no local LLM — so it carries no VRAM cost and the orchestrator can run it
-    after qa without a model swap. An explicit `post_id` bypasses `tts_enabled`,
+    resolves to the configured/catalog default. The voice's provider speaks it:
+    Fish's API costs no VRAM, while an InferMux voice (0069) loads its speech
+    model on the card, evicting the decode model. An explicit `post_id` bypasses `tts_enabled`,
     since it was asked for. Per-(post,voice) failures are non-fatal and recorded
     as a `failed` audio row."""
     if post_id is None and not settings.tts_enabled:
         return 0
-    if not settings.fish_api_key:
-        log.warning("narrate stage skipped: fish_api_key is not configured")
-        return 0
-
     voice_id = voice or await default_voice_id(session, settings.tts_default_voice)
     voice_obj = await get_voice(session, voice_id)
     if voice_obj is None:
         log.warning("narrate stage skipped: no such voice %r (empty catalog?)", voice_id)
+        return 0
+    if not tts_providers.configured(voice_obj.provider):
+        log.warning("narrate stage skipped: %s is not configured", voice_obj.provider)
         return 0
     if post_id is not None:
         post_ids = [post_id]
@@ -1203,7 +1203,7 @@ async def narrate_posts(
 
     audio_root = Path(settings.audio_dir)
     audio_root.mkdir(parents=True, exist_ok=True)
-    fmt = settings.tts_audio_format
+    fmt = tts_providers.audio_format(voice_obj)
     narrated = 0
     for pid in post_ids:
         if limit is not None and narrated >= limit:
@@ -1237,15 +1237,7 @@ async def narrate_posts(
             result = await synthesize_to_file(
                 text=script,
                 dest=audio_root / filename,
-                api_key=settings.fish_api_key,
-                model=settings.tts_model,
-                ref_id=voice_obj.ref_id,
-                params=voice_obj.params,
-                audio_format=fmt,
-                opus_bitrate=settings.tts_opus_bitrate,
-                mp3_bitrate=settings.tts_mp3_bitrate,
-                latency=settings.tts_latency,
-                base_url=settings.tts_fish_base_url,
+                voice=voice_obj,
             )
             await _upsert_post_audio(
                 session,
@@ -1253,7 +1245,7 @@ async def narrate_posts(
                 voice_id,
                 status="ready",
                 path=filename,
-                model=settings.tts_model,
+                model=tts_providers.model_of(voice_obj),
                 provider=voice_obj.provider,
                 params=voice_obj.params,
                 audio_format=fmt,
@@ -1271,9 +1263,8 @@ async def narrate_posts(
                 result.bytes_written,
             )
         except LLMUnavailable:
-            # Nothing here talks to a model today; `script.build_script` is the
-            # seam an LLM preprocessing pass replaces (0035), and when it does,
-            # a dead endpoint must stop this loop like every other one.
+            # An InferMux voice (0069) raises it when InferMux is not listening,
+            # and every other post would fail the same way (0055).
             raise
         except Exception as exc:  # per-(post,voice); the next one still gets narrated
             await session.rollback()
@@ -1345,7 +1336,7 @@ async def run_pipeline() -> None:
                 # a post that has no summary yet, so the card simply arrives when
                 # it is finished instead of arriving empty (0050).
                 ("summarize", summarize_posts),
-                ("narrate", narrate_posts),  # external Fish API; self-skips if tts_enabled off
+                ("narrate", narrate_posts),  # the voice's provider; self-skips if tts_enabled off
                 # Last, and no model at all: it ranks whatever the run produced,
                 # including QA's final quality scores.
                 ("score", score_posts),
@@ -1456,9 +1447,9 @@ async def pipeline_stage(
         session.add(run)
         await session.commit()
 
-        # `cluster` is pure DB work, `narrate` uses the external Fish API, and
-        # `score` is arithmetic over stored vectors — none needs a local model, so
-        # none is gated on llama-server being up.
+        # `cluster` is pure DB work, `narrate` needs a model only for an InferMux
+        # voice, which raises LLMUnavailable itself, and `score` is arithmetic
+        # over stored vectors — so none is gated on the endpoints being up.
         if stage not in ("cluster", "narrate", "score") and (
             down := await gateway.unavailable_endpoints()
         ):

@@ -1,15 +1,15 @@
-"""Text-to-speech narration for posts (Fish Audio).
+"""Text-to-speech narration for posts (Fish Audio, or a speech model in InferMux).
 
-`build_script` turns a post into the spoken text; `stream_tts` / `synthesize`
-turn that text into audio via the Fish Audio live WebSocket, and `stream.py`
-tees the stream to the on-disk cache. The `voices` module is the DB-backed voice
+`build_script` turns a post into the spoken text; `providers.stream` turns that
+text into audio in a voice, through the voice's provider (`fish.py`, Fish
+Audio's live WebSocket, or `infermux.py`, 0069), and `stream.py` tees the
+stream to the on-disk cache. The `voices` module is the DB-backed voice
 catalog (each voice carries provider-agnostic generation params).
 
 The script/synthesis split is a deliberate seam. Today `build_script` is
 deterministic. The planned "preprocessing" step is a local-LLM pass that will
 emit an emotion/pronunciation-marked script instead; it slots in ahead of the
-provider without it changing. `stream_tts` is likewise the seam for a future
-local synthesis provider and for read-along (Fish's timestamps endpoint).
+provider without it changing.
 """
 
 from .fish import Narration, stream_tts, synthesize

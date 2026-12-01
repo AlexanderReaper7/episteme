@@ -375,7 +375,7 @@ class Settings(BaseSettings):
     # Where the worker reaches the web app to render posts (compose service DNS).
     web_internal_url: str = "http://web:8200"
 
-    # --- TTS narration (Fish Audio; the `narrate` pipeline stage) ---
+    # --- TTS narration (Fish Audio or InferMux, 0069; the `narrate` stage) ---
     # Reads a published article post, renders its spoken script (deterministic for
     # now — a future LLM "preprocessing" pass will emit an emotion/pronunciation-
     # marked script instead), synthesizes it via Fish Audio, and stores the MP3
@@ -404,6 +404,13 @@ class Settings(BaseSettings):
     tts_opus_bitrate: int = 64000  # bps: 24000 | 32000 | 48000 | 64000 | -1000 (auto)
     tts_mp3_bitrate: int = 128  # 64 | 128 | 192 (only when tts_audio_format=mp3)
     tts_latency: str = "balanced"  # normal (best quality) | balanced | low
+    # A voice whose provider is "infermux" (0069) is a speech model in InferMux,
+    # asked through LLM_BASE_URL with this process's key; the voice row names the
+    # model and the clip. Its audio is always opus, which InferMux encodes. The
+    # seconds the reply may go without a byte: a cold Drama 3 took 14.5 s to its
+    # first audio on the card (2026-12-01), and on the CPU, InferMux's failover
+    # for it, 5 to 29 times the length of the speech (nixcfg models/drama-3.yaml).
+    tts_infermux_read_timeout_seconds: float = 300.0
     audio_dir: str = "/media"  # narration audio lands here (host bind-mount in compose)
 
     # --- Notifications (UnifiedPush through ntfy; 0056, 0064) ---

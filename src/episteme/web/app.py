@@ -19,6 +19,7 @@ from ..db import SessionLocal
 from ..models import POST_KINDS, Correspondent, Post, SourceItem, Story
 from ..recommend import blocks, profile
 from ..tts import list_voices, pick_default
+from ..tts import providers as tts_providers
 from .admin import _group_calls
 from .admin import router as admin_router
 from .api import api_post_llm_calls, api_story
@@ -727,13 +728,13 @@ async def post_view(request: Request, post_id: int):
             story = await session.get(Story, post.story_id)
         # One query for the catalog; the default is derived from it (was a second
         # identical `default_voice_id` query — it calls `list_voices` internally).
-        voices = await list_voices(session)
+        voices = tts_providers.playable(await list_voices(session))
         default_voice = pick_default(voices, settings.tts_default_voice)
         # The full control set (topics + sources, not just like/dislike/save), built
         # by the same function the htmx swap uses so a click can't render a page the
         # server would have rendered differently.
         feedback_ctx = await feedback_context(session, post_id)
-    tts_configured = bool(settings.fish_api_key)
+    tts_configured = bool(voices)
 
     # Conditional GET for both representations (full document + boosted-htmx
     # fragment): the etag folds in everything the render reads (the post's own

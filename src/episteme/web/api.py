@@ -57,6 +57,7 @@ from ..tts import (
     script_hash,
     tee_to_client,
 )
+from ..tts import providers as tts_providers
 from ..tts.store import upsert_post_audio
 
 router = APIRouter(prefix="/api")
@@ -1058,12 +1059,13 @@ def _audio_is_current(row: PostAudio | None, digest: str, fmt: str, params: dict
 @router.get("/voices")
 async def api_voices():
     """What the article page's narration controls read (`post.html`): the enabled
-    voices in catalog order, the effective default, and whether Fish is configured.
-    The Android app shows its player on the same condition (0061)."""
+    voices whose provider can run here, in catalog order, the effective default,
+    and whether any voice can speak at all. The Android app shows its player on
+    the same condition (0061)."""
     async with SessionLocal() as session:
-        voices = await list_voices(session)
+        voices = tts_providers.playable(await list_voices(session))
     return {
-        "configured": bool(settings.fish_api_key),
+        "configured": bool(voices),
         "default_voice": pick_default(voices, settings.tts_default_voice),
         "voices": [{"id": v.id, "label": v.label} for v in voices],
     }
@@ -1073,10 +1075,10 @@ async def api_voices():
 async def api_post_audio_stream(post_id: int, request: Request, voice: str | None = None):
     """Primary playback URL: stream the post's narration in one voice. A current
     cache file is served with Range support (seekable); otherwise it is
-    synthesized live (opus over Fish's WebSocket), streamed to the client AND
-    tee'd to the cache — so playback starts immediately and a repeat play, or a
-    disconnect mid-stream, still ends with a stored, reusable file."""
-    fmt = settings.tts_audio_format
+    synthesized live by the voice's provider (Fish's WebSocket, or a speech
+    model in InferMux, 0069), streamed to the client AND tee'd to the cache — so
+    playback starts immediately and a repeat play, or a disconnect mid-stream,
+    still ends with a stored, reusable file."""
     async with SessionLocal() as session:
         post = await session.get(Post, post_id)
         if post is None or post.kind != "article":
@@ -1085,6 +1087,7 @@ async def api_post_audio_stream(post_id: int, request: Request, voice: str | Non
         voice_obj = await get_voice(session, voice_id)
         if voice_obj is None:
             raise HTTPException(400, f"Unknown voice {voice_id!r}")
+        fmt = tts_providers.audio_format(voice_obj)
         script = build_script(post)
         if not script.strip():
             raise HTTPException(404, "nothing narratable in this post")
@@ -1111,8 +1114,8 @@ async def api_post_audio_stream(post_id: int, request: Request, voice: str | Non
                 return Response(status_code=304, headers=headers)
             return FileResponse(cached, media_type=media_type, headers=headers)
 
-    if not settings.fish_api_key:
-        raise HTTPException(503, "narration is not configured")
+    if not tts_providers.configured(voice_obj.provider):
+        raise HTTPException(503, f"narration through {voice_obj.provider} is not configured")
 
     filename = f"{post_id}-{voice_id}.{fmt}"
     common = dict(
@@ -1134,7 +1137,7 @@ async def api_post_audio_stream(post_id: int, request: Request, voice: str | Non
                 voice_id,
                 status="ready",
                 path=result.path.name,
-                model=settings.tts_model,
+                model=tts_providers.model_of(voice_obj),
                 error=None,
                 **common,
             )
@@ -1150,17 +1153,9 @@ async def api_post_audio_stream(post_id: int, request: Request, voice: str | Non
     body = await tee_to_client(
         text=script,
         dest=audio_root / filename,
+        voice=voice_obj,
         on_success=on_success,
         on_failure=on_failure,
-        api_key=settings.fish_api_key,
-        model=settings.tts_model,
-        ref_id=voice_obj.ref_id,
-        params=voice_obj.params,
-        audio_format=fmt,
-        opus_bitrate=settings.tts_opus_bitrate,
-        mp3_bitrate=settings.tts_mp3_bitrate,
-        latency=settings.tts_latency,
-        base_url=settings.tts_fish_base_url,
     )
     return StreamingResponse(body, media_type=media_type)
 

@@ -2,6 +2,7 @@
 
 - Date: 2026-07-21
 - Status: accepted
+- Amended by: [0069](0069-narration-through-a-speech-model-in-infermux.md), a speech model in InferMux is the second provider
 - Rule: playback starts before synthesis finishes, and a disconnect still finishes the cache. Voices are rows, not constants.
 
 ## Context
@@ -26,7 +27,7 @@ Cache validity requires ready, plus a matching `script_hash`, `audio_format` and
 
 ## Structure
 
-`src/episteme/tts/`: `script.build_script` produces a deterministic spoken script from a post, and is **the seam a future LLM preprocessing pass replaces** (the TODO item about emotional tagging and pronunciation lands exactly there). `fish.stream_tts` is the provider, `stream.py` the tee coordinator, `store.upsert_post_audio` the shared write, `voices.py` the catalog.
+`src/episteme/tts/`: `script.build_script` produces a deterministic spoken script from a post, and is **the seam a future LLM preprocessing pass replaces** (the TODO item about emotional tagging and pronunciation lands exactly there). `providers.stream` picks the voice's provider, `fish.stream_tts` or `infermux.stream_tts` (0069), `stream.py` the tee coordinator, `store.upsert_post_audio` the shared write, `voices.py` the catalog.
 
 ## Fish model keys, verified 2026-07-21
 

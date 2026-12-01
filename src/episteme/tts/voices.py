@@ -98,6 +98,45 @@ PROVIDER_PARAM_SCHEMAS: dict[str, list[ParamField]] = {
             help="Loudness offset in dB; 0 leaves it unchanged.",
         ),
     ],
+    # A speech model in InferMux (tts/infermux.py, 0069). Drama 3 cloning a clip.
+    "infermux": [
+        ParamField(
+            "model",
+            "model",
+            kind="text",
+            placeholder="drama-3",
+            help="The InferMux model that speaks.",
+        ),
+        ParamField(
+            "reference",
+            "reference",
+            kind="text",
+            placeholder="/srv/models/voices/ava.wav",
+            help="The WAV the voice clones, a path on the InferMux host.",
+        ),
+        ParamField(
+            "reference_text",
+            "reference_text",
+            kind="text",
+            help="What the reference clip says, word for word.",
+        ),
+        ParamField(
+            "max_tokens",
+            "max_tokens",
+            step="1",
+            min=1,
+            placeholder="420",
+            help="The most frames one part of the text may take.",
+        ),
+        ParamField(
+            "text_chunk_size",
+            "text_chunk_size",
+            step="1",
+            min=1,
+            placeholder="120",
+            help="Characters per part; each part continues from the last one's audio.",
+        ),
+    ],
 }
 
 
