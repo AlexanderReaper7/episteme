@@ -47,6 +47,7 @@ Watch the next pipeline run rather than assuming these.
   - The home key closing the panel (transaction 6), pull to refresh, paging past the first 20 cards, the 15-minute refetch on resume.
   - **The WebView fallback at all.** Every plugin in the tree serves JSON, so `/glance/<slug>` in the panel has only been tested on the server (`tests/test_glance.py`). The height report and the link routing have never run.
   - Any launcher other than Lawnchair, and Lawnchair across a reboot.
+  - An expanded card without its banner repeated as the body's first picture (built 2026-12-05). Compiled, not installed: no phone was connected over adb.
 
 - **The web's InferMux key** (0058, built 2026-10-03). The worker's half was watched 2026-10-08, after the deployment gained its key mounts and a route to InferMux (compose `extra_hosts` and the `br-episteme` bridge, nixcfg `modules/nixos/episteme.nix`). During pipeline run 321, InferMux's `/warden/verdict` listed the worker's `/v1/embeddings` in flight as `batch`. When Firefox reached the warden's 25% threshold at 17:27 UTC, the warden yielded, the run ended `paused` with reason `resource`, and a batch call got `gpu_yielded`.
 
