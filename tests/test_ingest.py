@@ -215,3 +215,18 @@ async def test_an_svt_page_is_stored_without_its_footer(monkeypatch):
     assert "Stycke 4 om händelsen" in extracted.text
     assert "Så arbetar vi" not in extracted.text
     assert "saklighet" not in extracted.text
+
+
+def test_the_pages_html_indentation_is_not_kept_as_markdown_code():
+    """TechPowerUp, 2026-12-05: a tab before the headline made it a code block."""
+    from episteme.ingest.page import unindent
+
+    stored = "Saturday, December 5th 2026\n\n\t\n\t# A headline\n\n\t\t\t\t\t\tA paragraph."
+    assert unindent(stored) == "Saturday, December 5th 2026\n\n\n# A headline\n\nA paragraph."
+
+
+def test_a_fenced_block_keeps_its_indentation():
+    from episteme.ingest.page import unindent
+
+    code = "```\ndef f():\n    return 1\n```"
+    assert unindent(f"\tIntro.\n\n{code}\n\n  After.") == f"Intro.\n\n{code}\n\nAfter."

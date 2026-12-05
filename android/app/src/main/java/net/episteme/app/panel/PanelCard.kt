@@ -25,6 +25,7 @@ import net.episteme.app.data.Card
 import net.episteme.app.ui.ArticleKey
 import net.episteme.app.ui.Route
 import net.episteme.app.ui.article.ArticleState
+import net.episteme.app.ui.article.Section
 import net.episteme.app.ui.article.SectionView
 import net.episteme.app.ui.article.sectionOf
 import net.episteme.app.ui.feed.CardView
@@ -52,7 +53,7 @@ fun PanelCard(card: Card, api: Api, open: (String, String) -> Unit) {
             when {
                 !expanded -> card.summary?.let { Body { SummaryText(it, clamped = true) } }
                 article == null -> card.summary?.let { Body { SummaryText(it, clamped = false) } }
-                else -> PostBody(api, article, card.summary, open)
+                else -> PostBody(api, article, card.summary, card.banner, open)
             }
         },
     )
@@ -65,7 +66,7 @@ private fun Body(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun PostBody(api: Api, postId: Long, summary: String?, open: (String, String) -> Unit) {
+private fun PostBody(api: Api, postId: Long, summary: String?, banner: String?, open: (String, String) -> Unit) {
     val state by produceState<ArticleState>(ArticleState.Loading, postId) {
         value = try {
             ArticleState.Loaded(api.post(postId))
@@ -91,7 +92,13 @@ private fun PostBody(api: Api, postId: Long, summary: String?, open: (String, St
             }
         }
         is ArticleState.Loaded -> {
-            val sections = remember(s.post) { s.post.sections.map { sectionOf(api.json, it) } }
+            // The card above has already drawn its banner, its story's first image.
+            // An aggregate's page opens with that same picture, and a writer may
+            // have placed it in an article too, so a second copy is skipped.
+            val sections = remember(s.post, banner) {
+                s.post.sections.map { sectionOf(api.json, it) }
+                    .filterNot { it is Section.Image && it.url == banner }
+            }
             Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 sections.forEach { SectionView(it, api.base.toString(), open) }
             }

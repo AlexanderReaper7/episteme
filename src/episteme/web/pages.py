@@ -17,16 +17,45 @@ from typing import Any
 
 from ..models import POST_KINDS, Post, SourceItem, item_text
 
-#: A heading that repeats the item's title, which trafilatura's markdown opens
-#: with and the page already prints as its own heading.
-_LEADING_H1 = re.compile(r"\A#\s+(.+?)\s*(?:\n|\Z)")
+_HEADING = re.compile(r"^#{1,6}\s+")
+
+#: Where a page's own copy of its headline is looked for: among the first
+#: `_HEADLINE_WITHIN` non-blank lines, under nothing longer than `_KICKER_CHARS`.
+_HEADLINE_WITHIN = 4
+_KICKER_CHARS = 40
 
 
 def _body(item: SourceItem) -> str:
+    """The item's text without the page's own copy of its headline, which the page
+    already prints as its heading.
+
+    Extraction keeps the headline as a heading or a plain line, and often under a
+    short kicker: TechPowerUp's dateline, Ekot's "POLITIK", MIT Technology Review's
+    "Sponsored", Nature's "RESEARCH HIGHLIGHT". The kicker stays, because it can
+    say something the card does not. A line that repeats the title under a longer
+    line is left alone: Archaeology Magazine and ServeTheHome open with a whole
+    paragraph and then the title, and that title line is part of their text.
+    Measured 2026-12-05 over the 7565 stored items with an extraction: 3516
+    headlines go, and 45 that repeat the title under a long line stay."""
     text = item_text(item).strip()
-    match = _LEADING_H1.match(text)
-    if match and item.title and match.group(1).strip() == item.title.strip():
-        text = text[match.end() :].lstrip()
+    title = (item.title or "").strip()
+    if not title:
+        return text
+    lines = text.split("\n")
+    seen = 0
+    for index, line in enumerate(lines):
+        bare = line.strip()
+        if not bare:
+            continue
+        if _HEADING.sub("", bare).strip() == title:
+            del lines[index]
+            # The kicker and the text close up over the blank lines the headline sat between.
+            above = "\n".join(lines[:index]).strip()
+            below = "\n".join(lines[index:]).strip()
+            return f"{above}\n\n{below}".strip() if above else below
+        seen += 1
+        if seen >= _HEADLINE_WITHIN or len(bare) > _KICKER_CHARS:
+            break
     return text
 
 

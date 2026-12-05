@@ -111,6 +111,32 @@ def strip_boilerplate(url: str, text: str | None) -> str | None:
     return text
 
 
+_FENCE = re.compile(r"^\s*```")
+
+
+def unindent(text: str | None) -> str | None:
+    """`text` with each line's leading whitespace removed outside a ``` fence.
+
+    trafilatura's markdown indents nothing of its own: a list item is a flat `- `
+    and code is fenced. What it does keep is the page's HTML indentation, a tab
+    before TechPowerUp's headline and six before every Phoronix paragraph
+    (2026-12-05: 1044 of 1044 and 455 of 479 stored items), and markdown reads a
+    line indented by a tab or four spaces as code, so the app showed each one as
+    a code block. A whitespace-only line becomes empty, which markdown treats the
+    same and the page's tab-only lines no longer survive as content."""
+    if not text:
+        return text
+    lines = []
+    fenced = False
+    for line in text.splitlines():
+        if _FENCE.match(line):
+            fenced = not fenced
+            lines.append(line.lstrip())
+        else:
+            lines.append(line if fenced else line.lstrip())
+    return "\n".join(lines)
+
+
 async def extract_page(url: str, source: Source) -> ExtractedItem:
     return await extract_url(
         url, mode=source_mode(source), host_gap_seconds=source_host_gap(source)
@@ -139,7 +165,7 @@ async def extract_url(url: str, *, mode: HttpMode, host_gap_seconds: float = 0.0
         output_format="markdown",
         include_formatting=True,
     )
-    text = strip_boilerplate(url, text)
+    text = strip_boilerplate(url, unindent(text))
     media_refs = []
     title = None
     try:

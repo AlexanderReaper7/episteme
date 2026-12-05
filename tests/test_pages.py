@@ -121,3 +121,23 @@ def test_the_inlined_page_names_the_outlets_and_claims_no_writer():
     assert "Numbers here." in html
     assert "Written by" not in html
     assert "min ·" not in html
+
+
+def test_the_headline_goes_from_under_its_kicker_and_the_kicker_stays():
+    """TechPowerUp's text opens with a dateline, then the headline."""
+    text = "Saturday, December 5th 2026\n\n\n# PC Shipments Fall\n\nIt is well documented."
+    item = _item(1, "TechPowerUp", "PC Shipments Fall", text)
+    lead = pages.inline_sections([item])[0]["text"]
+    assert lead == "Saturday, December 5th 2026\n\nIt is well documented."
+
+
+def test_a_headline_as_a_plain_line_goes_too():
+    item = _item(1, "Phoronix", "Mesa 26 Released", "Mesa 26 Released\n\nThe release notes.")
+    assert pages.inline_sections([item])[0]["text"] == "The release notes."
+
+
+def test_a_title_line_under_a_paragraph_stays():
+    """Archaeology Magazine opens with a paragraph, and the title line follows it."""
+    text = "GABORONE, BOTSWANA—Close to 100 hand axes have been found.\n\nHand Axes\n\nMore."
+    item = _item(1, "Archaeology", "Hand Axes", text)
+    assert pages.inline_sections([item])[0]["text"] == text
