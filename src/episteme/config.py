@@ -95,7 +95,7 @@ class Settings(BaseSettings):
     # embedder is its own always-resident llama-server, which InferMux lists as
     # a peer, so no chat model swap evicts it and a GPU pause does not refuse it.
     llm_embed_base_url: str = ""
-    llm_model_main: str = "Qwopus3.6-35B-A3B-Coder-MTP-Q4_K_M"
+    llm_model_main: str = "Qwen4-35B-A3B-MTP-Q4_K_M"
     llm_model_fast: str = "Qwythos-9B-Claude-Mythos-5-1M-MTP-Q4_K_M"
     # 4B (2560 dims, gateway truncates to EMBEDDING_DIM) preferred for quality;
     # swap to "Octen-Embedding-0.6B.f16" (native 1024) if speed matters more.
