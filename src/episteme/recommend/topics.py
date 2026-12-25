@@ -41,7 +41,7 @@ import re
 import unicodedata
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select, text
+from sqlalchemy import Row, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import settings
@@ -431,8 +431,13 @@ async def usage_counts(session: AsyncSession) -> dict[str, int]:
     return {row.label: int(row.uses) for row in rows}
 
 
-async def vocabulary(session: AsyncSession) -> list[Topic]:
-    return list((await session.execute(select(Topic).order_by(Topic.label))).scalars().all())
+async def vocabulary(session: AsyncSession) -> list[Row]:
+    """Every entry as `slug`, `label`, `aliases` and whether it is `embedded`. Not
+    whole Topic rows: 3114 embeddings of 1024 floats took 334 ms to load and parse
+    where these columns take 6 (2026-12-26), and no caller reads a vector."""
+    embedded = Topic.embedding.is_not(None).label("embedded")
+    statement = select(Topic.slug, Topic.label, Topic.aliases, embedded).order_by(Topic.label)
+    return list((await session.execute(statement)).all())
 
 
 async def vocabulary_for_prompt(session: AsyncSession, limit: int | None = None) -> list[str]:

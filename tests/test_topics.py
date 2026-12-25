@@ -6,6 +6,8 @@ Resolution's database lookups are monkeypatched module functions, so the tiers
 database, the same way the agent tests stub the gateway.
 """
 
+from types import SimpleNamespace
+
 import pytest
 
 from episteme.config import settings
@@ -622,3 +624,22 @@ def test_remap_leaves_unmapped_labels_alone():
 
 def test_remap_handles_missing_topics():
     assert topics.remap_labels(None, {"a": "b"}) == []
+
+
+async def test_listing_the_vocabulary_never_reads_a_vector():
+    """`/admin/topics` shows whether an entry is embedded and nothing about how, so
+    3114 embeddings were loaded to be compared with None."""
+    asked = []
+
+    class Session:
+        async def execute(self, statement):
+            asked.append(statement)
+            return SimpleNamespace(all=lambda: [])
+
+    assert await topics.vocabulary(Session()) == []
+    assert [column.name for column in asked[0].selected_columns] == [
+        "slug",
+        "label",
+        "aliases",
+        "embedded",
+    ]

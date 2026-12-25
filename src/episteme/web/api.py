@@ -1399,7 +1399,7 @@ async def api_topics():
                     "label": topic.label,
                     "aliases": topic.aliases or [],
                     "uses": counts.get(topic.label, 0),
-                    "embedded": topic.embedding is not None,
+                    "embedded": topic.embedded,
                 }
                 for topic in entries
             ),
