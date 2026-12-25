@@ -37,6 +37,7 @@ from urllib.parse import urlparse
 
 import httpx
 from curl_cffi import requests as cffi
+from curl_cffi.curl import CURL_WRITEFUNC_ERROR
 
 from ..config import settings
 
@@ -122,6 +123,14 @@ def user_agent() -> str:
     return settings.http_user_agent
 
 
+class ResponseTooLarge(OSError):
+    """The decoded body passed `http_max_response_bytes` and was dropped. An
+    `OSError` because every caller already handles that as a failed fetch."""
+
+    def __init__(self, url: str) -> None:
+        super().__init__(f"more than {settings.http_max_response_bytes} bytes from {url}")
+
+
 async def polite_get(
     url: str,
     *,
@@ -137,54 +146,97 @@ async def polite_get(
     request extensions (e.g. `sni_hostname` for the research fetcher's DNS pinning);
     honored only in ``polite`` mode — curl_cffi has no equivalent. A positive
     `host_gap_seconds` adds per-host spacing on top of the global throttle (see
-    polite_wait) — adapters pass the source's `min_request_gap_seconds` config."""
+    polite_wait) — adapters pass the source's `min_request_gap_seconds` config.
+
+    Bounded in both directions, because the worker runs one job at a time and a
+    reply that never ends would hold it: the whole fetch, redirects included, gets
+    `http_total_timeout_seconds` once the throttle has let it through, and a body
+    is dropped with `ResponseTooLarge` past `http_max_response_bytes` decoded.
+    Whichever transport ran out of time, the caller sees `TimeoutError`."""
     await polite_wait(urlparse(url).hostname, host_gap_seconds)
-    if mode == "browser":
-        if not follow_redirects:
-            # A browser follows every hop itself, so the research fetcher's
-            # per-hop SSRF check could not run. It never asks for this mode.
-            raise ValueError("browser mode always follows redirects")
-        return await _browser_get(url, extra_headers)
-    if mode == "impersonate":
-        # curl_cffi supplies a full browser header set (UA, sec-ch-ua, Accept, ...)
-        # matching the impersonated profile; we add only conditional-GET headers.
-        # Runs in a thread: curl_cffi's requests API is sync (its async path uses
-        # its own loop, which conflicts with the caller's).
-        # curl_cffi types `impersonate` as a Literal of known profiles; ours comes
-        # from config as a plain str, so hand it over as Any.
-        profile: Any = settings.impersonate_profile
+    try:
+        async with asyncio.timeout(settings.http_total_timeout_seconds):
+            if mode == "browser":
+                if not follow_redirects:
+                    # A browser follows every hop itself, so the research fetcher's
+                    # per-hop SSRF check could not run. It never asks for this mode.
+                    raise ValueError("browser mode always follows redirects")
+                return await _browser_get(url, extra_headers)
+            if mode == "impersonate":
+                return await _impersonate_get(url, extra_headers, follow_redirects)
+            return await _httpx_get(url, extra_headers, follow_redirects, extensions)
+    except (TimeoutError, httpx.TimeoutException, cffi.exceptions.Timeout) as exc:
+        raise TimeoutError(f"timed out fetching {url}: {exc or type(exc).__name__}") from exc
 
-        def _blocking_get() -> cffi.Response:
-            return cffi.get(
-                url,
-                impersonate=profile,
-                headers=extra_headers or None,
-                timeout=settings.http_timeout_seconds,
-                allow_redirects=follow_redirects,
-            )
 
-        response = await asyncio.to_thread(_blocking_get)
-        resp_headers = {k: v for k, v in response.headers.items() if v is not None}
-        return FetchResponse(
-            response.status_code,
-            response.content,
-            response.text,
-            httpx.Headers(resp_headers),
+async def _httpx_get(
+    url: str, extra_headers: dict[str, str] | None, follow_redirects: bool, extensions: dict | None
+) -> FetchResponse:
+    async with (
+        httpx.AsyncClient(
+            timeout=settings.http_timeout_seconds,
+            follow_redirects=follow_redirects,
+            headers={"User-Agent": user_agent(), **(extra_headers or {})},
+        ) as client,
+        client.stream("GET", url, extensions=extensions) as response,
+    ):
+        body = bytearray()
+        async for chunk in response.aiter_bytes():
+            body += chunk
+            if len(body) > settings.http_max_response_bytes:
+                raise ResponseTooLarge(url)
+        content = bytes(body)
+        # What `response.text` does; it refuses to run on a streamed response.
+        text = content.decode(response.encoding or "utf-8", errors="replace")
+        return FetchResponse(response.status_code, content, text, response.headers)
+
+
+async def _impersonate_get(
+    url: str, extra_headers: dict[str, str] | None, follow_redirects: bool
+) -> FetchResponse:
+    # curl_cffi supplies a full browser header set (UA, sec-ch-ua, Accept, ...)
+    # matching the impersonated profile; we add only conditional-GET headers.
+    # Runs in a thread: curl_cffi's requests API is sync (its async path uses
+    # its own loop, which conflicts with the caller's). Cancelling does not stop a
+    # thread, but curl's own `timeout` covers the whole transfer, so it ends.
+    # curl_cffi types `impersonate` as a Literal of known profiles; ours comes
+    # from config as a plain str, so hand it over as Any.
+    profile: Any = settings.impersonate_profile
+    body = bytearray()
+
+    def _keep(chunk: bytes) -> int:
+        body.extend(chunk)
+        too_large = len(body) > settings.http_max_response_bytes
+        return CURL_WRITEFUNC_ERROR if too_large else len(chunk)
+
+    def _blocking_get() -> cffi.Response:
+        return cffi.get(
+            url,
+            impersonate=profile,
+            headers=extra_headers or None,
+            timeout=settings.http_timeout_seconds,
+            allow_redirects=follow_redirects,
+            content_callback=_keep,
         )
 
-    headers = {"User-Agent": user_agent()}
-    if extra_headers:
-        headers.update(extra_headers)
-    async with httpx.AsyncClient(
-        timeout=settings.http_timeout_seconds, follow_redirects=follow_redirects, headers=headers
-    ) as client:
-        response = await client.get(url, extensions=extensions)
-    return FetchResponse(response.status_code, response.content, response.text, response.headers)
+    try:
+        response = await asyncio.to_thread(_blocking_get)
+    except cffi.exceptions.RequestException:
+        if len(body) > settings.http_max_response_bytes:
+            raise ResponseTooLarge(url) from None
+        raise
+    response.content = bytes(body)  # curl_cffi leaves it empty for a callback
+    resp_headers = {k: v for k, v in response.headers.items() if v is not None}
+    return FetchResponse(
+        response.status_code, response.content, response.text, httpx.Headers(resp_headers)
+    )
 
 
 async def _browser_get(url: str, extra_headers: dict[str, str] | None) -> FetchResponse:
     """One navigation in a fresh headless Chromium (see the module docstring)."""
-    from playwright.async_api import async_playwright  # browsers exist in the image only
+    # Imported here: the browsers exist in the image only.
+    from playwright.async_api import TimeoutError as NavigationTimeout
+    from playwright.async_api import async_playwright
 
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch()
@@ -203,7 +255,11 @@ async def _browser_get(url: str, extra_headers: dict[str, str] | None) -> FetchR
             else:
                 content = await response.body()
                 text = content.decode(errors="replace")
+            if len(content) > settings.http_max_response_bytes:
+                raise ResponseTooLarge(url)
             return FetchResponse(response.status, content, text, headers)
+        except NavigationTimeout as exc:
+            raise TimeoutError(str(exc)) from exc
         finally:
             await browser.close()
 

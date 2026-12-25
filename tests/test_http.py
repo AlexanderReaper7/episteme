@@ -1,6 +1,10 @@
+import gzip
+import threading
 import time
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
@@ -10,9 +14,11 @@ from episteme.config import settings
 from episteme.ingest.http import (
     FetchError,
     FetchResponse,
+    ResponseTooLarge,
     escalate_mode,
     normalize_mode,
     parse_retry_after,
+    polite_get,
     polite_wait,
     user_agent,
 )
@@ -98,3 +104,85 @@ def test_fetch_response_raises_only_on_error_status():
         FetchResponse(429, b"", "", httpx.Headers({"Retry-After": "60"})).raise_for_status()
     assert exc.value.status_code == 429
     assert exc.value.headers["Retry-After"] == "60"
+
+
+class _Site(BaseHTTPRequestHandler):
+    """A real socket to fetch from: what is tested below is how each transport
+    behaves while a reply is arriving, which a fake response cannot show."""
+
+    def do_GET(self):
+        with suppress(ConnectionError):
+            getattr(self, "_" + self.path.strip("/"))()
+
+    def _reply(self, body: bytes, **headers: str):
+        self.send_response(200)
+        for name, value in headers.items():
+            self.send_header(name.replace("_", "-"), value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _page(self):
+        self._reply("smörgås".encode("latin-1"), Content_Type="text/html; charset=iso-8859-1")
+
+    def _inflates(self):
+        self._reply(gzip.compress(b"0" * 1_000_000), Content_Encoding="gzip")
+
+    def _silent(self):
+        time.sleep(1.5)
+
+    def _dribbles(self):
+        self.send_response(200)
+        self.send_header("Content-Length", "1000")
+        self.end_headers()
+        for _ in range(30):
+            self.wfile.write(b"0")
+            self.wfile.flush()
+            time.sleep(0.1)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def site(monkeypatch):
+    for name in ("min", "mean", "stddev"):
+        monkeypatch.setattr(settings, f"polite_delay_{name}_seconds", 0.0)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Site)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+
+
+@pytest.mark.parametrize("mode", ["polite", "impersonate"])
+async def test_a_page_is_read_in_its_own_charset(site, mode):
+    response = await polite_get(f"{site}/page", mode=mode)
+    assert (response.status_code, response.text) == (200, "smörgås")
+    assert response.content == "smörgås".encode("latin-1")
+
+
+@pytest.mark.parametrize("mode", ["polite", "impersonate"])
+async def test_a_body_is_dropped_once_its_decoded_size_passes_the_cap(site, mode, monkeypatch):
+    """The 1 kB on the wire is not what counts: it unpacks to a megabyte."""
+    assert len((await polite_get(f"{site}/inflates", mode=mode)).content) == 1_000_000
+    monkeypatch.setattr(settings, "http_max_response_bytes", 200_000)
+    with pytest.raises(ResponseTooLarge):
+        await polite_get(f"{site}/inflates", mode=mode)
+
+
+async def test_a_reply_that_keeps_dribbling_is_cut_off_at_the_total_limit(site, monkeypatch):
+    """httpx's timeout restarts with every byte, so alone it waits this one out."""
+    monkeypatch.setattr(settings, "http_total_timeout_seconds", 0.5)
+    start = time.monotonic()
+    with pytest.raises(TimeoutError):
+        await polite_get(f"{site}/dribbles")
+    assert time.monotonic() - start < 1.5
+
+
+@pytest.mark.parametrize("mode", ["polite", "impersonate"])
+async def test_every_transport_reports_a_timeout_the_same_way(site, mode, monkeypatch):
+    """The ingest task decides on `TimeoutError` without knowing which client ran."""
+    monkeypatch.setattr(settings, "http_timeout_seconds", 0.3)
+    with pytest.raises(TimeoutError):
+        await polite_get(f"{site}/silent", mode=mode)

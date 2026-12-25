@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     # (web/templating.py `dt` filter). Any IANA name; empty string keeps raw UTC.
     display_timezone: str = "Europe/Stockholm"
     http_timeout_seconds: float = 20.0
+    # Bounds on one source fetch (ingest/http.py). The timeout above restarts with
+    # every byte received, so a server that dribbles its reply never trips it, and
+    # a small compressed body can unpack to hundreds of megabytes. Both are far past
+    # anything a source answers: the longest article stored by 2026-12-26 is 197 kB.
+    http_total_timeout_seconds: float = 120.0
+    http_max_response_bytes: int = 32_000_000
     http_user_agent: str = "Episteme/0.1 (personal news aggregator)"
     # Appended to the User-Agent as `+mailto:<address>`, so a publisher who sees
     # the crawler in its logs can reach whoever runs it. Empty sends no address.
