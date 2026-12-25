@@ -1,94 +1,40 @@
-"""Research tools: the SSRF guard (the untrusted-fetch security boundary), DNS
-pinning, transport-error containment, and outbound-link extraction."""
-
-import socket
+"""Research tools: transport-error containment, the final URL, and outbound-link
+extraction. The address check itself is `polite_get`'s (`test_http.py`)."""
 
 import httpx
 import pytest
 
 import episteme.research.tools as tools
 from episteme.ingest.http import FetchResponse
-from episteme.research.tools import ResearchError, _extract_links, _validate_url
-
-
-@pytest.mark.parametrize(
-    "url",
-    [
-        "http://127.0.0.1/x",  # loopback
-        "http://10.0.0.5/x",  # private
-        "http://192.168.1.10/",  # private
-        "http://169.254.169.254/latest/meta-data",  # cloud metadata (link-local)
-        "http://100.64.0.1/",  # CGNAT / Tailscale range
-        "http://[::1]/",  # IPv6 loopback
-        "ftp://example.com/x",  # scheme not allowed
-        "file:///etc/passwd",  # scheme not allowed
-        "https:///nohost",  # no host
-    ],
-)
-def test_validate_url_blocks_ssrf_and_bad_schemes(url):
-    with pytest.raises(ResearchError):
-        _validate_url(url)
-
-
-def test_validate_url_allows_public_ip_and_returns_vetted_ip():
-    url, ip = _validate_url("http://8.8.8.8/")
-    assert url == "http://8.8.8.8/"
-    assert ip == "8.8.8.8"
-
-
-async def test_fetch_page_pins_connection_to_vetted_ip(monkeypatch):
-    """The DNS-rebinding defense: the request must go to the IP that passed the SSRF
-    check (URL host swapped for the IP), with the real hostname preserved in the Host
-    header and as the TLS server name — never re-resolved by the HTTP client."""
-    monkeypatch.setattr(
-        tools.socket,
-        "getaddrinfo",
-        lambda host, port, **kw: [
-            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))
-        ],
-    )
-    captured = {}
-
-    async def fake_get(url, **kwargs):
-        captured["url"] = url
-        captured["kwargs"] = kwargs
-        return FetchResponse(200, b"<html></html>", "<html></html>", httpx.Headers())
-
-    monkeypatch.setattr(tools, "polite_get", fake_get)
-
-    page = await tools.fetch_page("https://example.com/article")
-
-    assert captured["url"] == "https://93.184.216.34/article"
-    assert captured["kwargs"]["extra_headers"] == {"Host": "example.com"}
-    assert captured["kwargs"]["extensions"] == {"sni_hostname": "example.com"}
-    assert page["url"] == "https://example.com/article"
+from episteme.research.tools import ResearchError, _extract_links
 
 
 async def test_fetch_page_reports_final_post_redirect_url(monkeypatch):
     """A requested URL can redirect to a different page entirely (the post-29 case:
     a bad article ID redirected an LHC-slugged URL to an unrelated article). The
     result must attribute the content to the URL that actually served it."""
-    monkeypatch.setattr(
-        tools.socket,
-        "getaddrinfo",
-        lambda host, port, **kw: [
-            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))
-        ],
-    )
-    html = "<html><title>Other Topic</title></html>"
+    html = '<html><title>Other Topic</title><a href="/next">More</a></html>'
+    seen = {}
 
     async def fake_get(url, **kwargs):
-        if "/requested" in url:
-            return FetchResponse(
-                301, b"", "", httpx.Headers({"location": "https://example.com/actual"})
-            )
-        return FetchResponse(200, html.encode(), html, httpx.Headers())
+        seen.update(kwargs)
+        return FetchResponse(
+            200, html.encode(), html, httpx.Headers(), "https://example.com/actual"
+        )
 
     monkeypatch.setattr(tools, "polite_get", fake_get)
 
     page = await tools.fetch_page("https://example.com/requested")
     assert page["url"] == "https://example.com/actual"
     assert page["title"] == "Other Topic"
+    assert page["links"] == [{"url": "https://example.com/next", "text": "More"}]
+    assert seen == {"public_only": True}  # the URL is the model's, so never trusted
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1/x", "file:///etc/passwd", "http://[::1/"])
+async def test_fetch_page_reports_a_refused_address_as_a_tool_error(url):
+    with pytest.raises(ResearchError):
+        await tools.fetch_page(url)
 
 
 async def test_fetch_page_transport_error_becomes_research_error(monkeypatch):

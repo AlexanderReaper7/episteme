@@ -17,9 +17,8 @@ at the cost of eight lines. Its `Source` row is `enabled=False`, so `ingest_all`
 never asks it for anything anyway.
 
 **Politeness (0005, 0006) is not weakened here.** `research.fetch_page` reaches
-the network through `_pinned_get` -> `ingest.http.polite_get`, the same throttle
-and the same honest User-Agent every source fetch uses, plus an SSRF guard the
-source path does not have. What a typed URL genuinely skips is the *manual*
+the network through `ingest.http.polite_get`, the same throttle, the same honest
+User-Agent and the same address check every linked page gets. What a typed URL genuinely skips is the *manual*
 robots.txt check we do before adding a feed — which is a policy step performed by
 a human, applied to a source we then poll forever, not to one page fetched once
 because the reader asked for it by name.

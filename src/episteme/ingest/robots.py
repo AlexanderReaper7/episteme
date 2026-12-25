@@ -37,7 +37,7 @@ def _origin(url: str) -> str:
 
 async def _read(origin: str) -> Protego | bool:
     try:
-        response = await polite_get(f"{origin}/robots.txt")
+        response = await polite_get(f"{origin}/robots.txt", public_only=True)
     except Exception as exc:
         log.info("robots.txt unreachable for %s (%s); treating it as disallowing", origin, exc)
         return False

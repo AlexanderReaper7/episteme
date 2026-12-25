@@ -30,16 +30,20 @@ bumped one step up the ladder and retried once, then the working mode is persist
 import asyncio
 import random
 import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any, Literal
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
+from curl_cffi import CurlOpt
 from curl_cffi import requests as cffi
 from curl_cffi.curl import CURL_WRITEFUNC_ERROR
 
 from ..config import settings
+from .addresses import public_addresses
 
 HttpMode = Literal["polite", "impersonate", "browser"]
 DEFAULT_MODE: HttpMode = "polite"
@@ -94,11 +98,15 @@ class FetchError(Exception):
 class FetchResponse:
     """Minimal, transport-agnostic response returned by `polite_get`."""
 
-    def __init__(self, status_code: int, content: bytes, text: str, headers: httpx.Headers) -> None:
+    def __init__(
+        self, status_code: int, content: bytes, text: str, headers: httpx.Headers, url: str = ""
+    ) -> None:
         self.status_code = status_code
         self.content = content
         self.text = text
         self.headers = headers  # case-insensitive (httpx.Headers)
+        # The URL that answered, after any redirect: what the content is OF.
+        self.url = url
 
     def raise_for_status(self) -> None:
         if self.status_code >= 400:
@@ -123,6 +131,10 @@ def user_agent() -> str:
     return settings.http_user_agent
 
 
+class TooManyRedirects(OSError):
+    """The redirects went on past `_MAX_REDIRECTS`."""
+
+
 class ResponseTooLarge(OSError):
     """The decoded body passed `http_max_response_bytes` and was dropped. An
     `OSError` because every caller already handles that as a failed fetch."""
@@ -131,22 +143,32 @@ class ResponseTooLarge(OSError):
         super().__init__(f"more than {settings.http_max_response_bytes} bytes from {url}")
 
 
+_REDIRECT_STATUSES = (301, 302, 303, 307, 308)
+_MAX_REDIRECTS = 20
+_GetOne = Callable[[str], Awaitable[FetchResponse]]
+
+
 async def polite_get(
     url: str,
     *,
     mode: HttpMode = DEFAULT_MODE,
     extra_headers: dict[str, str] | None = None,
     follow_redirects: bool = True,
-    extensions: dict | None = None,
+    public_only: bool = False,
     host_gap_seconds: float = 0.0,
 ) -> FetchResponse:
-    """Throttled GET in the given transport mode. Redirects are followed unless
-    `follow_redirects=False` (the research fetcher disables auto-follow so it can
-    re-run its SSRF check on each hop — see research.tools). `extensions` are httpx
-    request extensions (e.g. `sni_hostname` for the research fetcher's DNS pinning);
-    honored only in ``polite`` mode — curl_cffi has no equivalent. A positive
-    `host_gap_seconds` adds per-host spacing on top of the global throttle (see
-    polite_wait) — adapters pass the source's `min_request_gap_seconds` config.
+    """Throttled GET in the given transport mode. A positive `host_gap_seconds` adds
+    per-host spacing on top of the global throttle (see polite_wait) — adapters pass
+    the source's `min_request_gap_seconds` config.
+
+    `public_only` is for a URL found in fetched content or named by a model: every
+    request, redirects included, connects to an address `public_addresses` vetted,
+    or fails with `AddressRefused`. In ``browser`` mode only the first URL is
+    checked, since Chromium resolves names and follows redirects by itself.
+
+    Redirects are followed here rather than by the client, so that check and the
+    size cap see every hop; cookies carry over from one hop to the next, and the
+    response's `url` is the one that answered.
 
     Bounded in both directions, because the worker runs one job at a time and a
     reply that never ends would hold it: the whole fetch, redirects included, gets
@@ -158,78 +180,134 @@ async def polite_get(
         async with asyncio.timeout(settings.http_total_timeout_seconds):
             if mode == "browser":
                 if not follow_redirects:
-                    # A browser follows every hop itself, so the research fetcher's
-                    # per-hop SSRF check could not run. It never asks for this mode.
                     raise ValueError("browser mode always follows redirects")
+                if public_only:
+                    await public_addresses(url)
                 return await _browser_get(url, extra_headers)
-            if mode == "impersonate":
-                return await _impersonate_get(url, extra_headers, follow_redirects)
-            return await _httpx_get(url, extra_headers, follow_redirects, extensions)
+            opened = _impersonating if mode == "impersonate" else _honest
+            async with opened(extra_headers, public_only) as get:
+                for _ in range(_MAX_REDIRECTS):
+                    response = await get(url)
+                    location = response.headers.get("location")
+                    if (
+                        not follow_redirects
+                        or response.status_code not in _REDIRECT_STATUSES
+                        or not location
+                    ):
+                        return response
+                    url = urljoin(url, location)
+                    await polite_wait()
+            raise TooManyRedirects(f"more than {_MAX_REDIRECTS} redirects, last to {url}")
     except (TimeoutError, httpx.TimeoutException, cffi.exceptions.Timeout) as exc:
         raise TimeoutError(f"timed out fetching {url}: {exc or type(exc).__name__}") from exc
 
 
-async def _httpx_get(
-    url: str, extra_headers: dict[str, str] | None, follow_redirects: bool, extensions: dict | None
-) -> FetchResponse:
-    async with (
-        httpx.AsyncClient(
-            timeout=settings.http_timeout_seconds,
-            follow_redirects=follow_redirects,
-            headers={"User-Agent": user_agent(), **(extra_headers or {})},
-        ) as client,
-        client.stream("GET", url, extensions=extensions) as response,
-    ):
-        body = bytearray()
-        async for chunk in response.aiter_bytes():
-            body += chunk
-            if len(body) > settings.http_max_response_bytes:
-                raise ResponseTooLarge(url)
-        content = bytes(body)
-        # What `response.text` does; it refuses to run on a streamed response.
-        text = content.decode(response.encoding or "utf-8", errors="replace")
-        return FetchResponse(response.status_code, content, text, response.headers)
+class _PublicTransport(httpx.AsyncHTTPTransport):
+    """Connects to the vetted address and keeps the hostname for the Host header
+    and the certificate check. Below the client, so its cookies still see the name."""
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        failure: httpx.ConnectError | None = None
+        for address in await public_addresses(str(request.url)):
+            pinned = httpx.Request(
+                request.method,
+                request.url.copy_with(host=address),
+                headers=request.headers,
+                stream=request.stream,
+                extensions={
+                    **request.extensions,
+                    "sni_hostname": request.url.raw_host.decode("ascii"),
+                },
+            )
+            try:
+                return await super().handle_async_request(pinned)
+            except httpx.ConnectError as exc:  # the host's next address may answer
+                failure = exc
+        assert failure is not None  # public_addresses never returns an empty list
+        raise failure
 
 
-async def _impersonate_get(
-    url: str, extra_headers: dict[str, str] | None, follow_redirects: bool
-) -> FetchResponse:
-    # curl_cffi supplies a full browser header set (UA, sec-ch-ua, Accept, ...)
-    # matching the impersonated profile; we add only conditional-GET headers.
-    # Runs in a thread: curl_cffi's requests API is sync (its async path uses
-    # its own loop, which conflicts with the caller's). Cancelling does not stop a
-    # thread, but curl's own `timeout` covers the whole transfer, so it ends.
+@asynccontextmanager
+async def _honest(
+    extra_headers: dict[str, str] | None, public_only: bool
+) -> AsyncIterator[_GetOne]:
+    """``polite`` mode: one httpx client for the fetch and its redirects."""
+    async with httpx.AsyncClient(
+        timeout=settings.http_timeout_seconds,
+        headers={"User-Agent": user_agent(), **(extra_headers or {})},
+        transport=_PublicTransport() if public_only else None,
+    ) as client:
+
+        async def get(url: str) -> FetchResponse:
+            async with client.stream("GET", url) as response:
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    body += chunk
+                    if len(body) > settings.http_max_response_bytes:
+                        raise ResponseTooLarge(url)
+                content = bytes(body)
+                # What `response.text` does; it refuses to run on a streamed response.
+                text = content.decode(response.encoding or "utf-8", errors="replace")
+                return FetchResponse(response.status_code, content, text, response.headers, url)
+
+        yield get
+
+
+@asynccontextmanager
+async def _impersonating(
+    extra_headers: dict[str, str] | None, public_only: bool
+) -> AsyncIterator[_GetOne]:
+    """``impersonate`` mode. curl_cffi supplies a full browser header set (UA,
+    sec-ch-ua, Accept, ...) matching the impersonated profile; we add only
+    conditional-GET headers."""
     # curl_cffi types `impersonate` as a Literal of known profiles; ours comes
     # from config as a plain str, so hand it over as Any.
     profile: Any = settings.impersonate_profile
-    body = bytearray()
+    cookies = cffi.Cookies()
 
-    def _keep(chunk: bytes) -> int:
-        body.extend(chunk)
-        too_large = len(body) > settings.http_max_response_bytes
-        return CURL_WRITEFUNC_ERROR if too_large else len(chunk)
+    async def get(url: str) -> FetchResponse:
+        curl_options: dict = {}
+        if public_only:
+            addresses = await public_addresses(url)
+            target = httpx.URL(url)
+            port = target.port or (443 if target.scheme == "https" else 80)
+            curl_options[CurlOpt.RESOLVE] = [
+                f"{target.raw_host.decode('ascii')}:{port}:{','.join(addresses)}"
+            ]
+        body = bytearray()
 
-    def _blocking_get() -> cffi.Response:
-        return cffi.get(
-            url,
-            impersonate=profile,
-            headers=extra_headers or None,
-            timeout=settings.http_timeout_seconds,
-            allow_redirects=follow_redirects,
-            content_callback=_keep,
-        )
+        def keep(chunk: bytes) -> int:
+            body.extend(chunk)
+            too_large = len(body) > settings.http_max_response_bytes
+            return CURL_WRITEFUNC_ERROR if too_large else len(chunk)
 
-    try:
-        response = await asyncio.to_thread(_blocking_get)
-    except cffi.exceptions.RequestException:
-        if len(body) > settings.http_max_response_bytes:
-            raise ResponseTooLarge(url) from None
-        raise
-    response.content = bytes(body)  # curl_cffi leaves it empty for a callback
-    resp_headers = {k: v for k, v in response.headers.items() if v is not None}
-    return FetchResponse(
-        response.status_code, response.content, response.text, httpx.Headers(resp_headers)
-    )
+        def blocking_get() -> cffi.Response:
+            with cffi.Session(cookies=cookies, curl_options=curl_options) as session:
+                return session.get(
+                    url,
+                    impersonate=profile,
+                    headers=extra_headers or None,
+                    timeout=settings.http_timeout_seconds,
+                    allow_redirects=False,
+                    content_callback=keep,
+                )
+
+        # In a thread: curl_cffi's requests API is sync (its async path uses its own
+        # loop, which conflicts with the caller's). Cancelling does not stop a
+        # thread, but curl's own `timeout` covers the whole transfer, so it ends;
+        # the session lives and dies in the thread, never closed under its feet.
+        try:
+            response = await asyncio.to_thread(blocking_get)
+        except cffi.exceptions.RequestException:
+            if len(body) > settings.http_max_response_bytes:
+                raise ResponseTooLarge(url) from None
+            raise
+        cookies.update(response.cookies)
+        response.content = bytes(body)  # curl_cffi leaves it empty for a callback
+        headers = httpx.Headers({k: v for k, v in response.headers.items() if v is not None})
+        return FetchResponse(response.status_code, response.content, response.text, headers, url)
+
+    yield get
 
 
 async def _browser_get(url: str, extra_headers: dict[str, str] | None) -> FetchResponse:
@@ -257,7 +335,7 @@ async def _browser_get(url: str, extra_headers: dict[str, str] | None) -> FetchR
                 text = content.decode(errors="replace")
             if len(content) > settings.http_max_response_bytes:
                 raise ResponseTooLarge(url)
-            return FetchResponse(response.status, content, text, headers)
+            return FetchResponse(response.status, content, text, headers, page.url)
         except NavigationTimeout as exc:
             raise TimeoutError(str(exc)) from exc
         finally:

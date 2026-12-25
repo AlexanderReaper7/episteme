@@ -1,4 +1,5 @@
 import gzip
+import socket
 import threading
 import time
 from contextlib import suppress
@@ -11,6 +12,8 @@ import pytest
 
 import episteme.ingest.http as polite_http
 from episteme.config import settings
+from episteme.ingest import addresses
+from episteme.ingest.addresses import AddressRefused, public_addresses
 from episteme.ingest.http import (
     FetchError,
     FetchResponse,
@@ -140,6 +143,27 @@ class _Site(BaseHTTPRequestHandler):
             self.wfile.flush()
             time.sleep(0.1)
 
+    def _redirect(self, location: str, **headers: str):
+        self.send_response(302)
+        self.send_header("Location", location)
+        for name, value in headers.items():
+            self.send_header(name.replace("_", "-"), value)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _moved(self):
+        self._redirect("/echo", Set_Cookie="visited=yes; Path=/")
+
+    def _echo(self):
+        host, cookie = self.headers["Host"], self.headers.get("Cookie")
+        self._reply(f"{host} {cookie}".encode())
+
+    def _inward(self):
+        self._redirect(f"http://127.0.0.1:{self.server.server_port}/page")
+
+    def _loop(self):
+        self._redirect("/loop")
+
     def log_message(self, *args):
         pass
 
@@ -186,3 +210,119 @@ async def test_every_transport_reports_a_timeout_the_same_way(site, mode, monkey
     monkeypatch.setattr(settings, "http_timeout_seconds", 0.3)
     with pytest.raises(TimeoutError):
         await polite_get(f"{site}/silent", mode=mode)
+
+
+@pytest.mark.parametrize("mode", ["polite", "impersonate"])
+async def test_a_redirect_keeps_its_cookie_and_reports_where_it_landed(site, mode):
+    """Nature sends every article through a chain that sets a cookie and reads it
+    back, so a hop that forgot the last one's cookies would not get the article."""
+    response = await polite_get(f"{site}/moved", mode=mode)
+    assert response.url == f"{site}/echo"
+    assert response.text == f"{site.removeprefix('http://')} visited=yes"
+    unfollowed = await polite_get(f"{site}/moved", mode=mode, follow_redirects=False)
+    assert (unfollowed.status_code, unfollowed.url) == (302, f"{site}/moved")
+
+
+async def test_a_redirect_loop_ends(site):
+    with pytest.raises(polite_http.TooManyRedirects):
+        await polite_get(f"{site}/loop")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1/x",  # loopback
+        "http://10.0.0.5/x",  # private
+        "http://192.168.1.10/",  # private
+        "http://169.254.169.254/latest/meta-data",  # cloud metadata (link-local)
+        "http://100.64.0.1/",  # CGNAT / Tailscale range
+        "http://[::1]/",  # IPv6 loopback
+        "ftp://example.com/x",  # scheme not allowed
+        "file:///etc/passwd",  # scheme not allowed
+        "https:///nohost",  # no host
+        "http://[::1/",  # not a URL at all
+    ],
+)
+async def test_only_public_addresses_are_fetched_for_a_link(url):
+    with pytest.raises(AddressRefused):
+        await public_addresses(url)
+
+
+async def test_one_private_address_refuses_the_whole_host(monkeypatch):
+    def resolve(*answers):
+        infos = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 0)) for ip in answers]
+        monkeypatch.setattr(addresses.socket, "getaddrinfo", lambda *a, **kw: infos)
+
+    resolve("93.184.216.34", "93.184.216.35")
+    assert await public_addresses("https://example.com/") == ["93.184.216.34", "93.184.216.35"]
+    resolve("93.184.216.34", "10.0.0.5")
+    with pytest.raises(AddressRefused):
+        await public_addresses("https://example.com/")
+
+
+@pytest.mark.parametrize("mode", ["polite", "impersonate"])
+async def test_a_link_connects_to_the_vetted_address_on_every_hop(site, mode, monkeypatch):
+    """`public.test` exists in no DNS, so reaching the site at all shows the request
+    went to the address the check returned, under the name the link carried."""
+
+    async def vet(url):
+        if "//public.test" in url:
+            return ["127.0.0.1"]
+        raise AddressRefused(url)
+
+    monkeypatch.setattr(polite_http, "public_addresses", vet)
+    port = site.rsplit(":", 1)[1]
+    link = f"http://public.test:{port}"
+
+    response = await polite_get(f"{link}/moved", mode=mode, public_only=True)
+    assert response.text == f"public.test:{port} visited=yes"
+    assert response.url == f"{link}/echo"
+    with pytest.raises(AddressRefused):
+        await polite_get(f"{link}/inward", mode=mode, public_only=True)
+
+
+async def test_the_certificate_is_checked_against_the_name_not_the_address(monkeypatch):
+    sent = []
+
+    async def answer(self, request):
+        sent.append(request)
+        if request.url.host == "2001:db8::1":
+            raise httpx.ConnectError("no route")
+        return httpx.Response(200, text="ok")
+
+    async def vet(url):
+        return ["2001:db8::1", "93.184.216.34"]
+
+    monkeypatch.setattr(polite_http, "polite_wait", _no_wait)
+    monkeypatch.setattr(polite_http, "public_addresses", vet)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", answer)
+
+    response = await polite_get("https://example.com/a", public_only=True)
+
+    assert response.url == "https://example.com/a"
+    # The first address did not answer, so the host's second one was tried.
+    assert [r.url.host for r in sent] == ["2001:db8::1", "93.184.216.34"]
+    assert {r.headers["Host"] for r in sent} == {"example.com"}
+    assert {r.extensions["sni_hostname"] for r in sent} == {"example.com"}
+
+
+async def _no_wait(*args):
+    return None
+
+
+@pytest.mark.parametrize("module", ["page", "robots"])
+async def test_a_link_from_a_feed_or_a_post_is_fetched_as_untrusted(module, monkeypatch):
+    from episteme.ingest import page, robots
+
+    asked = []
+
+    async def fake_get(url, **kwargs):
+        asked.append(kwargs.get("public_only"))
+        return FetchResponse(200, b"", "", httpx.Headers(), url)
+
+    monkeypatch.setattr({"page": page, "robots": robots}[module], "polite_get", fake_get)
+    if module == "page":
+        await page.extract_url("https://example.com/a", mode="polite")
+    else:
+        await robots.allowed("https://untrusted.example/a")
+    assert asked == [True]

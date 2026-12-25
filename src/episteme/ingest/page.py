@@ -145,8 +145,9 @@ async def extract_page(url: str, source: Source) -> ExtractedItem:
 
 async def extract_url(url: str, *, mode: HttpMode, host_gap_seconds: float = 0.0) -> ExtractedItem:
     """`extract_page` for a page that belongs to no source row: one a Reddit post
-    links to, fetched in a mode the caller chose rather than the source's (0065)."""
-    response = await polite_get(url, mode=mode, host_gap_seconds=host_gap_seconds)
+    links to, fetched in a mode the caller chose rather than the source's (0065).
+    `public_only`, because the URL is whatever a feed, a list or a poster wrote."""
+    response = await polite_get(url, mode=mode, public_only=True, host_gap_seconds=host_gap_seconds)
     response.raise_for_status()
     # favor_recall keeps more of the body ("prefer more text even when unsure")
     # so short-but-real articles aren't reduced to a caption. Outbound links

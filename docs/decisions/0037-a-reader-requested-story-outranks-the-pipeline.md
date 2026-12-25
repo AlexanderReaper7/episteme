@@ -72,7 +72,7 @@ Verified live against the compose database on 2026-08-16, with the real function
 
 ## On politeness (0005, 0006)
 
-The plan flagged this as a possible exception to "all source HTTP goes through `polite_get`", to be written down rather than absorbed silently. On implementation it turned out not to be one: `research.fetch_page` reaches the network through `_pinned_get` → `ingest.http.polite_get`, so a typed URL gets the same throttle and the same honest User-Agent as any source fetch, plus an SSRF guard the source path does not have.
+The plan flagged this as a possible exception to "all source HTTP goes through `polite_get`", to be written down rather than absorbed silently. On implementation it turned out not to be one: `research.fetch_page` reaches the network through `ingest.http.polite_get`, so a typed URL gets the same throttle and the same honest User-Agent as any source fetch, plus an SSRF guard the source path does not have.
 
 What a typed URL genuinely skips is the **manual robots.txt check performed before adding a feed**. That is a human policy step, applied to a source we then poll forever, and it does not transfer to one page fetched once because the reader named it. Recorded here so the distinction is deliberate.
 
