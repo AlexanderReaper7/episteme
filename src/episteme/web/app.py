@@ -31,6 +31,7 @@ from . import cards, pages
 from .bench import router as bench_router
 from .chat import router as chat_router
 from .correspondents import router as correspondents_router
+from .cross_site import RefuseCrossSiteWrites
 from .glance import router as glance_router
 from .push import router as push_router
 from .errors import install_error_handlers
@@ -95,6 +96,7 @@ app = FastAPI(title="Episteme", lifespan=_job_queue)
 # Negotiates zstd > brotli > gzip > identity per request's Accept-Encoding;
 # htmx partials and JSON API responses are the main beneficiaries.
 app.add_middleware(CompressMiddleware)
+app.add_middleware(RefuseCrossSiteWrites)
 # Python's mimetypes table has no entry for .webmanifest, so StaticFiles would
 # serve the PWA manifest as application/octet-stream and Chrome would ignore it,
 # leaving "install app" greyed out with nothing in the console to say why (0056).
