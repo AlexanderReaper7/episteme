@@ -10,7 +10,7 @@ every page.
 | vega.min.js | vega | 6.2.0 | `chart` sections (vega-lite runtime) |
 | vega-lite.min.js | vega-lite | 6.4.3 | `chart` sections |
 | vega-embed.min.js | vega-embed | 7.1.0 | `chart` sections (embedding + dark theme) |
-| mermaid.min.js | mermaid | 11.16.0 | `diagram` sections |
+| mermaid.min.js | mermaid | 11.17.2 | `diagram` sections |
 | htmx-ext-preload.min.js | htmx-ext-preload | 2.1.1 | link preloading, on every page |
 
 Re-vendor / upgrade with:
