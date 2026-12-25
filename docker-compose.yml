@@ -171,6 +171,8 @@ networks:
       com.docker.network.bridge.name: br-episteme
 
 # sops-nix decrypts these on the NixOS host (nixcfg, modules/nixos/llm.nix).
+# Compose mounts them with the host's owner and mode, so they must be readable by
+# the image's USER, 1000.
 secrets:
   infermux-web:
     file: ${INFERMUX_KEY_WEB:-/run/secrets/episteme}

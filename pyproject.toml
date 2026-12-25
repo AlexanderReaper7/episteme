@@ -63,6 +63,12 @@ dev = [
     "ruff>=0.15",
 ]
 
+[tool.uv]
+# Cooldown: `uv lock` ignores a release until it is 7 days old, so a hijacked or
+# broken one has time to be pulled. nixcfg's weekly cooldown-update relies on it.
+# For an urgent fix: `uv lock -P <name> --exclude-newer-package <name>=<date>`.
+exclude-newer = "7 days"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 

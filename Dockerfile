@@ -45,11 +45,19 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # future scraper adapters. install-deps pulls the required system libraries.
 # Must stay after the sync layer: the browser build is tied to the installed
 # playwright version, and installing it separately risks version skew.
+# Outside root's home, so the runtime user below can start it.
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN playwright install --with-deps chromium && rm -rf /var/lib/apt/lists/*
 
 # Final layer: install the project itself against the already-synced deps.
 COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev
+
+# The host user's uid and gid, not root: the worker parses pages from any site.
+# /backups, /media and the InferMux keys in /run/secrets belong to the same uid.
+# Chromium writes under HOME, and this user has none.
+ENV HOME=/tmp
+USER 1000:100
 
 EXPOSE 8200
