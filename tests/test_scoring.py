@@ -294,18 +294,6 @@ class _FakeDeferrer:
             self._taken.add(lock)
         self.deferred = kwargs
 
-    def open_async(self):
-        deferrer = self
-
-        class _Ctx:
-            async def __aenter__(self):
-                return deferrer
-
-            async def __aexit__(self, *exc):
-                return False
-
-        return _Ctx()
-
 
 def _patch_queue(monkeypatch, taken):
     import sys
@@ -383,7 +371,7 @@ async def test_an_unreachable_queue_never_fails_the_click(monkeypatch):
     broken = ModuleType("episteme.worker.app")
 
     class _Broken:
-        def open_async(self):
+        def configure_task(self, name, **options):
             raise RuntimeError("no database")
 
     broken.app = _Broken()

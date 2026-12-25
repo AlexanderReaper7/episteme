@@ -668,8 +668,7 @@ async def api_defer(
         await _check_targets(session, story_id=story_id, post_id=post_id, source_id=source_id)
     from ..worker.app import app as job_app
 
-    async with job_app.open_async():
-        job_id = await job_app.configure_task(task_name).defer_async(**kwargs)
+    job_id = await job_app.configure_task(task_name).defer_async(**kwargs)
     return {"deferred": task_name, "job_id": job_id, "args": kwargs}
 
 
@@ -719,8 +718,7 @@ async def api_pipeline_resume(run: bool = Query(True)):
     if run:
         from ..worker.app import app as job_app
 
-        async with job_app.open_async():
-            job_id = await job_app.configure_task("episteme.run_pipeline").defer_async()
+        job_id = await job_app.configure_task("episteme.run_pipeline").defer_async()
     return {"paused": False, "job_id": job_id}
 
 
@@ -1211,10 +1209,9 @@ async def api_post_narrate(post_id: int, voice: str | None = None):
             raise HTTPException(400, f"Unknown voice {voice!r}")
     from ..worker.app import app as job_app
 
-    async with job_app.open_async():
-        job_id = await job_app.configure_task("episteme.pipeline_stage").defer_async(
-            stage="narrate", post_id=post_id, voice=voice
-        )
+    job_id = await job_app.configure_task("episteme.pipeline_stage").defer_async(
+        stage="narrate", post_id=post_id, voice=voice
+    )
     return {"deferred": "narrate", "job_id": job_id, "post_id": post_id, "voice": voice}
 
 

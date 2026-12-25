@@ -118,6 +118,5 @@ async def _resume(session: AsyncSession, state: dict, reason: str) -> dict:
     # pull the whole stage graph into it for the sake of one string.
     from .app import app as job_app
 
-    async with job_app.open_async():
-        job_id = await job_app.configure_task("episteme.run_pipeline").defer_async()
+    job_id = await job_app.configure_task("episteme.run_pipeline").defer_async()
     return {"applied": True, "paused": False, "job_id": job_id}

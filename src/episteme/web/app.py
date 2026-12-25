@@ -2,12 +2,14 @@ import hashlib
 import json
 import math
 import mimetypes
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from urllib.parse import parse_qs
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from psycopg_pool import AsyncConnectionPool
 from sqlalchemy import and_, case, func, or_, select, text
 from sqlalchemy.orm import joinedload, selectinload
 from starlette.types import Scope
@@ -20,6 +22,7 @@ from ..models import POST_KINDS, Correspondent, Post, SourceItem, Story
 from ..recommend import blocks, profile
 from ..tts import list_voices, pick_default
 from ..tts import providers as tts_providers
+from ..worker.app import app as job_app
 from .admin import _group_calls
 from .admin import router as admin_router
 from .api import api_post_llm_calls, api_story
@@ -63,7 +66,32 @@ class RevalidateStaticFiles(StaticFiles):
         return response
 
 
-app = FastAPI(title="Episteme")
+@asynccontextmanager
+async def _job_queue(_: FastAPI):
+    """The pool every route defers its jobs through, open for as long as the web
+    process runs. The worker's is opened by procrastinate's own command.
+
+    Never per request: the app holds one pool, so the first of two overlapping
+    requests to finish closed it under the other, which then hung for 30 s and
+    failed (2026-12-26: 6 of 10 simultaneous defers).
+
+    Handed over rather than left to `job_app.open_async()`, which waits for a
+    connection and would keep the web down while the database is. This pool
+    connects in the background and reconnects by itself."""
+    async with (
+        AsyncConnectionPool(
+            settings.database_url,
+            open=False,
+            min_size=1,
+            max_size=4,
+            check=AsyncConnectionPool.check_connection,
+        ) as pool,
+        job_app.open_async(pool),
+    ):
+        yield
+
+
+app = FastAPI(title="Episteme", lifespan=_job_queue)
 # Negotiates zstd > brotli > gzip > identity per request's Accept-Encoding;
 # htmx partials and JSON API responses are the main beneficiaries.
 app.add_middleware(CompressMiddleware)

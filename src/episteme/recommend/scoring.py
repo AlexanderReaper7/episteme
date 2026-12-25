@@ -135,12 +135,11 @@ async def defer_rescore() -> None:
                 "queueing_lock": RESCORE_LOCK,
                 "schedule_in": {"seconds": settings.rescore_debounce_seconds},
             }
-        async with job_app.open_async():
-            try:
-                await job_app.configure_task("episteme.pipeline_stage", **options).defer_async(
-                    stage="score"
-                )
-            except AlreadyEnqueued:
-                log.debug("Rescore already pending; this signal rides on it")
+        try:
+            await job_app.configure_task("episteme.pipeline_stage", **options).defer_async(
+                stage="score"
+            )
+        except AlreadyEnqueued:
+            log.debug("Rescore already pending; this signal rides on it")
     except Exception as exc:  # noqa: BLE001 - recording the signal is what matters
         log.warning("Could not defer rescore after feedback: %s", exc)

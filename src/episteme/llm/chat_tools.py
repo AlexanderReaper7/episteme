@@ -181,10 +181,9 @@ async def _write_article_from_url(ctx: ChatContext, args: dict) -> str:
 
     from ..worker.app import app as job_app
 
-    async with job_app.open_async():
-        job_id = await job_app.configure_task("episteme.pipeline_stage").defer_async(
-            stage="write", story_id=story.id
-        )
+    job_id = await job_app.configure_task("episteme.pipeline_stage").defer_async(
+        stage="write", story_id=story.id
+    )
 
     # A pause no longer holds this story — `pipeline._pause_stops` exempts
     # `origin="user"`, so the job just deferred writes through it. It is still

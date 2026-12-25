@@ -277,8 +277,7 @@ async def benchmarks_run(request: Request):
 
     from ..worker.app import app as job_app
 
-    async with job_app.open_async():
-        await job_app.configure_task("episteme.bench_run").defer_async(run_id=run_id)
+    await job_app.configure_task("episteme.bench_run").defer_async(run_id=run_id)
     log.info("Deferred benchmark run %d (%s, %s)", run_id, scenario, ", ".join(models))
     return await benchmarks_runs_partial(request)
 
