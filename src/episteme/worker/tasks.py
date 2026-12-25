@@ -14,6 +14,7 @@ from .app import app
 
 log = logging.getLogger("episteme.worker")
 
+# A refusal another transport may get past, so these escalate the source's mode.
 BLOCKED_STATUSES = (403, 429)
 
 
@@ -60,12 +61,15 @@ async def _fetch_with_escalation(adapter, source: Source) -> list[RawItem]:
             raise exc from retry_exc
 
 
-def block_cooldown_seconds(exc: FetchError) -> int | None:
-    """How long a source that answered `exc` is left alone, or None when `exc` is
-    not a block. A 429 is an explicit "slow down"; a 403 that survived escalation
-    is a refusal the next attempt would hit just the same. Either way retrying is
-    more volume against a site that said no (0005), so both cool down."""
-    if exc.status_code not in BLOCKED_STATUSES:
+def cooldown_seconds(exc: FetchError | TimeoutError) -> int | None:
+    """How long a source that failed with `exc` is left alone, or None when the
+    job queue may retry at once. A 429 is an explicit "slow down"; a 403 that
+    survived escalation and a 400 are answers the next attempt would get just the
+    same; a timeout is a server that cannot keep up. In each case retrying is more
+    volume against a site that is not serving us (0005)."""
+    if isinstance(exc, TimeoutError):
+        return settings.rate_limit_cooldown_seconds
+    if exc.status_code != 400 and exc.status_code not in BLOCKED_STATUSES:
         return None
     return parse_retry_after(exc.headers.get("Retry-After")) or settings.rate_limit_cooldown_seconds
 
@@ -87,21 +91,16 @@ async def ingest_source(source_id: int) -> None:
         adapter = get_adapter(source.type_name)
         try:
             raw_items = await _fetch_with_escalation(adapter, source)
-        except FetchError as exc:
-            seconds = block_cooldown_seconds(exc)
+        except (FetchError, TimeoutError) as exc:
+            seconds = cooldown_seconds(exc)
             if seconds is None:
                 raise
-            # Blocked: retrying now makes it worse, so a later run picks it up and
-            # /admin shows the cooldown. Any http_mode escalation is committed
-            # alongside it, so the next attempt starts in the stronger mode.
+            # Retrying now makes it worse, so a later run picks it up and /admin
+            # shows the cooldown. Any http_mode escalation is committed alongside
+            # it, so the next attempt starts in the stronger mode.
             source.cooldown_until = now + timedelta(seconds=seconds)
             await session.commit()
-            log.warning(
-                "Source %r blocked (%d); cooling down for %ds",
-                source.name,
-                exc.status_code,
-                seconds,
-            )
+            log.warning("Source %r failed (%s); cooling down for %ds", source.name, exc, seconds)
             return
 
         # Skip items we already have before paying for full-text extraction.

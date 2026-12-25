@@ -226,8 +226,9 @@ wait for idle time. Only LLM processing is deferred to idle/overnight windows.
   how many sources/items are queued.
 - **Conditional GETs:** feed fetches send `If-None-Match`/`If-Modified-Since` from
   stored validators; an unchanged feed costs the server a 304 and no body.
-- **Rate-limit respect:** a 429 sets a per-source cooldown honoring `Retry-After`
-  (1 h fallback); cooled-down sources are skipped, never retried immediately.
+- **Rate-limit respect:** a block (429, or a 403 escalation did not get past), a 400 or a
+  timeout sets a per-source cooldown honoring `Retry-After` (1 h fallback); cooled-down
+  sources are skipped, never retried immediately.
 - **Fetch-once:** deduplication guarantees an article URL is fetched at most once, ever.
 - **Identification:** an honest identifying User-Agent by default. A source whose
   bot-detector rejects honest clients (e.g. TLS-fingerprinting a feed its robots.txt
