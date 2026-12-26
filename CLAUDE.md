@@ -58,6 +58,9 @@ GET    /health  # /admin is the dashboard, single-user, no auth
 # did not have). Import the MODULE below: `from episteme.llm import gateway` gives
 # the singleton re-exported by llm/__init__, so hasattr on it is a false negative.
 docker compose build worker && docker compose up -d worker
+# Run compose only in the checkout that holds `.env`, where the live stack runs from.
+# From any other one, `up` recreates the containers with the default database password
+# and no keys: on 2026-12-26 that stopped the worker for three minutes.
 # A pull that carries a migration reaches web at once, through that mount and
 # --reload, while the schema is still the old one: on 2026-11-03 the API hung for
 # the three minutes until migrate ran. Stop web before pulling; `up` starts it
