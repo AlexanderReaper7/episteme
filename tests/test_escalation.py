@@ -113,6 +113,21 @@ async def test_the_block_is_what_is_raised_when_the_stronger_mode_fails_otherwis
         await _fetch_with_escalation(Adapter(), source)
     assert raised.value.status_code == 429
     assert cooldown_seconds(raised.value) == 120
+    # The browser never read this source, so the next run starts where this one did.
+    assert source.config["http_mode"] == "impersonate"
+
+
+@pytest.mark.parametrize(
+    ("start", "kept"),
+    [("polite", "impersonate"), ("impersonate", "impersonate")],
+    ids=["a stronger mode is left to try", "the browser was the last one"],
+)
+async def test_a_blocked_retry_is_kept_only_while_it_leads_somewhere(start, kept):
+    source = _source()
+    source.config = {**source.config, "http_mode": start}
+    with pytest.raises(FetchError):
+        await _fetch_with_escalation(FakeAdapter(succeed_mode=None), source)
+    assert source.config["http_mode"] == kept
 
 
 def test_a_refusal_cools_down_like_a_rate_limit_and_a_server_error_does_not():

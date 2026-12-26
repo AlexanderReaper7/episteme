@@ -29,6 +29,7 @@ bumped one step up the ladder and retried once, then the working mode is persist
 
 import asyncio
 import random
+import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -95,6 +96,25 @@ class FetchError(Exception):
         self.headers = headers
 
 
+# What a site's bot check calls itself, as the whole of a page's title or heading.
+# TechPowerUp's keeps the article's title and answers 200, so only its heading says
+# so (seen 2026-12-26); the other is Cloudflare's.
+_BOT_CHECK = re.compile(
+    r"<(title|h1)\b[^>]*>\s*(?:Automated bot check in progress|Just a moment\.\.\.)\s*</\1>",
+    re.IGNORECASE,
+)
+
+
+class BotCheck(FetchError):
+    """The site answered with a page that tests for a browser, whatever its status
+    said. A 403 to every caller, because it is the same refusal: a feed's source
+    escalates and cools down, and an article keeps the text its feed gave."""
+
+    def __init__(self, headers: httpx.Headers) -> None:
+        super().__init__(403, headers)
+        self.args = ("a bot check instead of the page",)
+
+
 class FetchResponse:
     """Minimal, transport-agnostic response returned by `polite_get`."""
 
@@ -111,6 +131,8 @@ class FetchResponse:
     def raise_for_status(self) -> None:
         if self.status_code >= 400:
             raise FetchError(self.status_code, self.headers)
+        if _BOT_CHECK.search(self.text):
+            raise BotCheck(self.headers)
 
 
 def normalize_mode(value: str | None) -> HttpMode:

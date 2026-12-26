@@ -33,7 +33,12 @@ async def _fetch_with_escalation(adapter, source: Source) -> list[RawItem]:
     """Fetch a source, escalating its HTTP mode past a block once (policy: a
     source that fails politely gets stronger, still-non-destructive means before
     we cool it down). Persists the working mode onto the source so the next run
-    starts there. Raises FetchError if even the escalated attempt is blocked."""
+    starts there. Raises FetchError if even the escalated attempt is blocked.
+
+    A mode that failed is kept only when it was blocked and a stronger one is left
+    to try next time. Kept regardless, one 429 moved Phys.org to the browser, which
+    its server answers with a 400, and nothing ever moved it back: seven weeks
+    without an article from a feed that `impersonate` read (2026-12-26)."""
     try:
         return await adapter.fetch(source, _since(source))
     except FetchError as exc:
@@ -48,11 +53,17 @@ async def _fetch_with_escalation(adapter, source: Source) -> list[RawItem]:
             exc.status_code,
             stronger,
         )
-        source.config = {**source.config, "http_mode": stronger}
+        before = source.config
+        source.config = {**before, "http_mode": stronger}
         try:
             return await adapter.fetch(source, _since(source))
         except Exception as retry_exc:
-            if isinstance(retry_exc, FetchError) and retry_exc.status_code in BLOCKED_STATUSES:
+            blocked = (
+                isinstance(retry_exc, FetchError) and retry_exc.status_code in BLOCKED_STATUSES
+            )
+            if not blocked or escalate_mode(stronger) is None:
+                source.config = before
+            if blocked:
                 raise
             # The source refused us, and the stronger mode failing some other way
             # does not unsay it: the block is what earns the cooldown that stops

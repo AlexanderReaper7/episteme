@@ -131,7 +131,9 @@ def test_a_listing_yields_each_matching_article_once_in_page_order():
       <a href="/about">About</a>
       <a href="https://example.org/newz/elsewhere">elsewhere</a>
     </body></html>"""
-    items = parse_listing(page, "https://videocardz.com/", r"https://videocardz\.com/newz/[^/?#]+/?")
+    items = parse_listing(
+        page, "https://videocardz.com/", r"https://videocardz\.com/newz/[^/?#]+/?"
+    )
     assert [item.url for item in items] == [
         "https://videocardz.com/newz/first-story",
         "https://videocardz.com/newz/second-story/",
@@ -230,3 +232,52 @@ def test_a_fenced_block_keeps_its_indentation():
 
     code = "```\ndef f():\n    return 1\n```"
     assert unindent(f"\tIntro.\n\n{code}\n\n  After.") == f"Intro.\n\n{code}\n\nAfter."
+
+
+def test_the_sky_and_telescope_listing_takes_articles_and_leaves_the_menu():
+    """The links its news page carried on 2026-12-26: articles among section pages,
+    page numbers, and old articles the site's menu points at."""
+    from episteme.ingest.listing import parse_listing
+    from episteme.seeds import SEED_LISTINGS
+
+    config = dict(SEED_LISTINGS)["Sky & Telescope"]
+    news = "https://skyandtelescope.org/astronomy-news/"
+    articles = [
+        "mars-odyssey-comes-to-an-end/",
+        "did-astronomers-just-find-three-exomoons/",
+        "observing-news/this-weeks-sky-at-a-glance-december-18-27-2/",
+    ]
+    menu = [
+        "",
+        "black-holes/",
+        "spacecraft-and-space-missions/",
+        "spacecraft-and-space-missions",
+        "observing-news",
+        "page/344/",
+        "the-weakest-solar-cycle-in-100-years",
+        "gravitational-wave-detection-heralds-new-era-of-science-0211201644/",
+        "how-to-start-with-your-new-telescope/",
+        "observing-news/is-betelgeuse-approaching-a-crossroads/",
+        "black-holes/scientists-unveil-first-black-hole-image/",
+    ]
+    page = "".join(f'<a href="{news}{path}">x</a>' for path in menu + articles)
+    items = parse_listing(page, config["list_url"], config["link_pattern"])
+    assert [item.url for item in items] == [news + path for path in articles]
+
+
+async def test_a_bot_check_never_becomes_an_articles_text(monkeypatch):
+    """The item then keeps the text its feed gave, like any failed extraction."""
+    import httpx
+    import pytest
+
+    from episteme.ingest import page
+    from episteme.ingest.http import BotCheck, FetchResponse
+
+    challenge = "<h1>Automated bot check in progress</h1><p>This should take a few seconds.</p>"
+
+    async def fake_get(url, **kwargs):
+        return FetchResponse(200, challenge.encode(), challenge, httpx.Headers(), url)
+
+    monkeypatch.setattr(page, "polite_get", fake_get)
+    with pytest.raises(BotCheck):
+        await page.extract_url("https://www.techpowerup.com/1/a", mode="polite")

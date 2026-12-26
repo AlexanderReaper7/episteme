@@ -15,6 +15,7 @@ from episteme.config import settings
 from episteme.ingest import addresses
 from episteme.ingest.addresses import AddressRefused, public_addresses
 from episteme.ingest.http import (
+    BotCheck,
     FetchError,
     FetchResponse,
     ResponseTooLarge,
@@ -304,6 +305,27 @@ async def test_the_certificate_is_checked_against_the_name_not_the_address(monke
     assert [r.url.host for r in sent] == ["2001:db8::1", "93.184.216.34"]
     assert {r.headers["Host"] for r in sent} == {"example.com"}
     assert {r.extensions["sni_hostname"] for r in sent} == {"example.com"}
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        # TechPowerUp, 2026-12-26: status 200, and the article's own title.
+        "<title>A GPU Bracket | TechPowerUp</title><body><main>"
+        '<h1 id="err-title">Automated bot check in progress</h1><p>This should only take a few'
+        " seconds.</p></main>",
+        "<html><head><title>Just a moment...</title></head></html>",
+    ],
+)
+def test_a_bot_check_is_a_refusal_whatever_its_status(page):
+    with pytest.raises(BotCheck) as refused:
+        FetchResponse(200, page.encode(), page, httpx.Headers()).raise_for_status()
+    assert refused.value.status_code == 403  # escalates and cools down like one
+
+
+def test_an_article_about_bot_checks_is_an_article():
+    page = "<h1>Why every site has an automated bot check in progress</h1><p>Just a moment...</p>"
+    FetchResponse(200, page.encode(), page, httpx.Headers()).raise_for_status()
 
 
 async def _no_wait(*args):

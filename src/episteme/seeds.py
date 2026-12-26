@@ -13,15 +13,19 @@ SEED_FEEDS: list[tuple[str, str] | tuple[str, str, dict]] = [
     # Phys.org's bot-detector fingerprints the TLS handshake: every honest httpx
     # request 429s regardless of User-Agent, but curl_cffi with a Chrome TLS
     # fingerprint gets the feed (its robots.txt permits /rss-feed/). `http_mode`
-    # impersonate selects that transport (see ingest.http). Verified 2026-07-17.
-    ("Phys.org", "https://phys.org/rss-feed/", {"http_mode": "impersonate"}),
+    # impersonate selects that transport (see ingest.http). Verified 2026-07-17. It
+    # also 429s a client that comes too often, so it is asked hourly and slowly.
+    (
+        "Phys.org",
+        "https://phys.org/rss-feed/",
+        {"http_mode": "impersonate", "fetch_interval_minutes": 60, "min_request_gap_seconds": 10},
+    ),
     ("Ars Technica Science", "https://feeds.arstechnica.com/arstechnica/science"),
     ("Scientific American", "https://www.scientificamerican.com/platform/syndication/rss/"),
     ("Quanta Magazine", "https://www.quantamagazine.org/feed/"),
     # Space
     ("NASA Breaking News", "https://www.nasa.gov/rss/dyn/breaking_news.rss"),
     ("Space.com", "https://www.space.com/feeds/all"),
-    ("Sky & Telescope", "https://www.skyandtelescope.org/feed/"),
     # CS / AI
     ("Ars Technica Tech", "https://feeds.arstechnica.com/arstechnica/technology-lab"),
     ("MIT Technology Review", "https://www.technologyreview.com/feed/"),
@@ -77,6 +81,20 @@ SEED_LISTINGS: list[tuple[str, dict]] = [
             "list_url": "https://videocardz.com/",
             "link_pattern": r"https://videocardz\.com/newz/[^/?#]+/?",
             "http_mode": "impersonate",
+        },
+    ),
+    # Its robots.txt disallows `*/feed` and permits the news page. An article's slug
+    # has five words or more and a section's fewer; the three left out by name are
+    # old articles the site keeps in its menu.
+    (
+        "Sky & Telescope",
+        {
+            "list_url": "https://skyandtelescope.org/astronomy-news/",
+            "link_pattern": r"https://skyandtelescope\.org/astronomy-news/"
+            r"(?!how-to-start-with|gravitational-wave-detection-heralds)"
+            r"(?:observing-news/(?!is-betelgeuse))?\w+(?:-\w+){4,}/",
+            "http_mode": "impersonate",
+            "fetch_interval_minutes": 360,
         },
     ),
 ]
