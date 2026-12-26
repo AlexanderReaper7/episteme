@@ -14,7 +14,8 @@ SEED_FEEDS: list[tuple[str, str] | tuple[str, str, dict]] = [
     # request 429s regardless of User-Agent, but curl_cffi with a Chrome TLS
     # fingerprint gets the feed (its robots.txt permits /rss-feed/). `http_mode`
     # impersonate selects that transport (see ingest.http). Verified 2026-07-17. It
-    # also 429s a client that comes too often, so it is asked hourly and slowly.
+    # also 429s a client that comes too often, so it is asked hourly and slowly. Its
+    # article pages refuse every reader and are not asked for (`unread_page_hosts`).
     (
         "Phys.org",
         "https://phys.org/rss-feed/",

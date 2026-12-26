@@ -68,6 +68,11 @@ class Settings(BaseSettings):
     # Encodes the standing policy: a source that fails politely gets stronger,
     # still-non-destructive means before we give up on it.
     http_escalate_on_block: bool = True
+    # Hosts whose article pages are never requested, subdomains included, because
+    # they refuse every automated reader (0005). A story from one keeps its feed's
+    # text. Phys.org: 403 on all 1968 articles stored by 2026-12-26. The feed itself
+    # is on the same host and is still read.
+    unread_page_hosts: list[str] = ["phys.org"]
     # Global politeness throttle: gap between ANY two outbound source requests,
     # sampled from a normal distribution and clamped to the minimum.
     polite_delay_min_seconds: float = 2.0

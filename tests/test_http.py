@@ -348,3 +348,29 @@ async def test_a_link_from_a_feed_or_a_post_is_fetched_as_untrusted(module, monk
     else:
         await robots.allowed("https://untrusted.example/a")
     assert asked == [True]
+
+
+async def test_a_host_that_refuses_every_reader_is_never_asked_for_a_page(monkeypatch):
+    """Phys.org answers its feed and refuses all its articles, so an item keeps the
+    feed's text and neither the ingest, a Reddit link nor the research tool asks."""
+    from episteme.ingest import page
+    from episteme.research import tools
+
+    asked = []
+
+    async def fake_get(url, **kwargs):
+        asked.append(url)
+        return FetchResponse(200, b"", "", httpx.Headers(), url)
+
+    monkeypatch.setattr(page, "polite_get", fake_get)
+    monkeypatch.setattr(tools, "polite_get", fake_get)
+    for url in ("https://phys.org/news/a.html", "https://WWW.Phys.org./news/a.html"):
+        assert (await page.extract_url(url, mode="impersonate")).text is None
+        with pytest.raises(tools.ResearchError, match="refuses automated readers"):
+            await tools.fetch_page(url)
+    assert asked == []
+
+    other = "https://notphys.org/news/a.html"
+    await page.extract_url(other, mode="polite")
+    await tools.fetch_page(other)
+    assert asked == [other, other]

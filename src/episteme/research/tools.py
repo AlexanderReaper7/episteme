@@ -26,6 +26,7 @@ from lxml import html as lxml_html
 
 from ..config import settings
 from ..ingest.http import FetchError, polite_get
+from ..ingest.page import page_unread
 
 log = logging.getLogger("episteme.research")
 
@@ -94,6 +95,11 @@ async def fetch_page(url: str) -> dict:
     logs and citations must record. Transport failures and a refused address surface
     as ResearchError — a tool error handed back to the model, never an exception that
     aborts the whole research loop."""
+    if page_unread(url):
+        raise ResearchError(
+            f"{urlparse(url).hostname} refuses automated readers, so its pages are not requested; "
+            "use the text you have or another source"
+        )
     try:
         response = await polite_get(url, public_only=True)
     except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError) as exc:

@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 import trafilatura
 from trafilatura import extract_metadata
 
+from ..config import settings
 from ..models import Source
 from .base import ExtractedItem
 from .http import HttpMode, normalize_mode, polite_get
@@ -137,6 +138,17 @@ def unindent(text: str | None) -> str | None:
     return "\n".join(lines)
 
 
+def page_unread(url: str) -> bool:
+    """Whether `url` is on a host whose article pages are never requested
+    (`unread_page_hosts`, 0005). An address that does not parse is not: the fetch
+    refuses it."""
+    try:
+        host = (urlsplit(url).hostname or "").rstrip(".")
+    except ValueError:
+        return False
+    return any(host == h or host.endswith("." + h) for h in settings.unread_page_hosts)
+
+
 async def extract_page(url: str, source: Source) -> ExtractedItem:
     return await extract_url(
         url, mode=source_mode(source), host_gap_seconds=source_host_gap(source)
@@ -147,6 +159,8 @@ async def extract_url(url: str, *, mode: HttpMode, host_gap_seconds: float = 0.0
     """`extract_page` for a page that belongs to no source row: one a Reddit post
     links to, fetched in a mode the caller chose rather than the source's (0065).
     `public_only`, because the URL is whatever a feed, a list or a poster wrote."""
+    if page_unread(url):
+        return ExtractedItem(text=None)
     response = await polite_get(url, mode=mode, public_only=True, host_gap_seconds=host_gap_seconds)
     response.raise_for_status()
     # favor_recall keeps more of the body ("prefer more text even when unsure")
