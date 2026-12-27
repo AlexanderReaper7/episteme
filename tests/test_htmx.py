@@ -127,7 +127,21 @@ class _PreloadOfLinks(HTMLParser):
     """Each `<a>`'s effective `preload`, looked up the way htmx-ext-preload does:
     the element's own attribute, else the nearest ancestor's."""
 
-    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+    VOID = {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "source",
+        "track",
+        "wbr",
+    }
 
     def __init__(self):
         super().__init__()

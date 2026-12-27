@@ -238,7 +238,9 @@ def test_the_launcher_icon_is_current():
     import importlib.util
 
     root = Path(BASE_DIR).parents[2]
-    spec = importlib.util.spec_from_file_location("build_android_icon", root / "tools" / "build_android_icon.py")
+    spec = importlib.util.spec_from_file_location(
+        "build_android_icon", root / "tools" / "build_android_icon.py"
+    )
     gen = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gen)
     xml, _, _ = gen.build(gen.SOURCE.read_text(encoding="utf-8"))

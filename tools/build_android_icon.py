@@ -51,7 +51,15 @@ NOTIFICATION_LIVE_DP = 20
 # faces vanish against a dark shade and the mark reads as half a diamond.
 NOTIFICATION_MIN_ALPHA = 0.4
 
-PATH_ATTRS = {"d", "fill", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap", "stroke-linejoin"}
+PATH_ATTRS = {
+    "d",
+    "fill",
+    "stroke",
+    "stroke-width",
+    "stroke-opacity",
+    "stroke-linecap",
+    "stroke-linejoin",
+}
 IGNORED_ELEMENTS = {"title", "desc"}
 
 
@@ -163,14 +171,14 @@ def build_notification(svg_text: str) -> str:
     opacity that follows its brightness, filling the 20dp live area."""
     root = ET.fromstring(svg_text)
     faces = [
-        el
-        for el in root
-        if el.tag.removeprefix(NS) == "path" and el.get("fill", "none") != "none"
+        el for el in root if el.tag.removeprefix(NS) == "path" and el.get("fill", "none") != "none"
     ]
     if not faces:
         raise SystemExit("the mark has no filled paths to draw the octahedron from")
     # Rec. 709 luma: the faces are greys, but a tinted mark should not stop this.
-    luma = [0.2126 * r + 0.7152 * g + 0.0722 * b for r, g, b in (_rgb(f.get("fill")) for f in faces)]
+    luma = [
+        0.2126 * r + 0.7152 * g + 0.0722 * b for r, g, b in (_rgb(f.get("fill")) for f in faces)
+    ]
     low, high = min(luma), max(luma)
     # Centred on the faces' own bounds: the octahedron sits above the middle of
     # the SVG's box, which leaves room for the field lines below it.

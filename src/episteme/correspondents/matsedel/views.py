@@ -153,7 +153,9 @@ def glance_json(day: dict | None, monday: date) -> GlanceBlock:
         groups=[
             GlanceGroup(
                 name=cell["kitchen"]["name"],
-                lines=[GlanceLine(text=line["text"], label=line["label"]) for line in cell["lines"]],
+                lines=[
+                    GlanceLine(text=line["text"], label=line["label"]) for line in cell["lines"]
+                ],
             )
             for cell in day["kitchens"]
         ],

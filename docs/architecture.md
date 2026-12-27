@@ -170,6 +170,7 @@ the data model. This keeps every query and every table simpler.
 ```python
 class SourceAdapter(Protocol):
     type_name: str
+
     async def fetch(self, source: Source, since: datetime) -> list[RawItem]: ...
     # `source` is passed so extraction honors the source's HTTP policy (`http_mode`)
     async def extract(self, item: RawItem, source: Source) -> ExtractedItem: ...  # text + media
@@ -776,7 +777,13 @@ SEED_FEEDS = [
 ]
 
 SEED_ARXIV_CATEGORIES = [
-    "cs.AI", "cs.LG", "astro-ph.GA", "astro-ph.EP",
-    "q-bio.GN", "q-bio.NC", "physics.hist-ph", "cond-mat.str-el",
+    "cs.AI",
+    "cs.LG",
+    "astro-ph.GA",
+    "astro-ph.EP",
+    "q-bio.GN",
+    "q-bio.NC",
+    "physics.hist-ph",
+    "cond-mat.str-el",
 ]
 ```

@@ -90,9 +90,7 @@ def _stage_line(run: PipelineRun) -> str:
     return " · ".join(moved)
 
 
-def compose(
-    run: PipelineRun | None, cards: list[Post], now: datetime
-) -> tuple[str, str, int]:
+def compose(run: PipelineRun | None, cards: list[Post], now: datetime) -> tuple[str, str, int]:
     """(title, message, priority) for the run, whatever state it is in.
 
     Pure, so the wording is testable without a database or a network.

@@ -103,7 +103,9 @@ def render(request: Request, template: str, context: dict, status_code: int = 20
         ctx = {"request": request, **context}
         title = render_block(templates.env, template, "title", **ctx)
         body = render_block(templates.env, template, block, **ctx)
-        return HTMLResponse(f"<title>{document_title(request, title)}</title>\n{body}", status_code=status_code)
+        return HTMLResponse(
+            f"<title>{document_title(request, title)}</title>\n{body}", status_code=status_code
+        )
     return templates.TemplateResponse(request, template, context, status_code=status_code)
 
 
