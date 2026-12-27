@@ -586,7 +586,7 @@ requires-dist = [
     { name = "ormsgpack", specifier = ">=1.5" },
     { name = "pgvector", specifier = ">=0.5" },
     { name = "playwright", specifier = ">=1.61" },
-    { name = "procrastinate", specifier = ">=3.9" },
+    { name = "procrastinate", specifier = ">=3.9,<3.11" },
     { name = "protego", specifier = ">=0.7" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3" },
     { name = "pydantic", specifier = ">=2.13" },

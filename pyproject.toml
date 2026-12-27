@@ -18,7 +18,9 @@ dependencies = [
     "alembic>=1.18",
     "asyncpg>=0.31",
     "pgvector>=0.5",
-    "procrastinate>=3.9",
+    # 3.11 and 3.12 change the job queue's schema, and bootstrap.py applies that
+    # schema to an empty database only. Raise it together with their SQL files.
+    "procrastinate>=3.9,<3.11",
     "psycopg[binary]>=3.3",
     "feedparser>=6.0",
     "trafilatura>=2.1",
