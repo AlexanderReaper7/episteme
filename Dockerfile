@@ -47,7 +47,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # playwright version, and installing it separately risks version skew.
 # Outside root's home, so the runtime user below can start it.
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-RUN playwright install --with-deps chromium && rm -rf /var/lib/apt/lists/*
+# libatomic1 is for the Node inside the playwright package, which links it since
+# 1.66 at the latest and is not on the list --with-deps installs.
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+    && playwright install --with-deps chromium && rm -rf /var/lib/apt/lists/*
 
 # Final layer: install the project itself against the already-synced deps.
 COPY src ./src
